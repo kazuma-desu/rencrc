@@ -222,9 +222,10 @@ fn normalize_write(raw: &Path) -> Result<String, SfvError> {
     Ok(text.to_owned())
 }
 
-fn check_write_path(root: &Path, name: &str) -> Result<(), SfvError> {
+fn is_output_alias(root: &Path, name: &str, output_name: &str) -> Result<bool, SfvError> {
     let mut path = root.to_owned();
-    for part in Path::new(name) {
+    let mut parts = Path::new(name).iter();
+    while let Some(part) = parts.next() {
         path.push(part);
         // Missing names are allowed, but not through a link outside the root.
         match path.symlink_metadata() {
@@ -232,13 +233,18 @@ fn check_write_path(root: &Path, name: &str) -> Result<(), SfvError> {
             Err(error) => return Err(error.into()),
             Ok(_) => {}
         }
-        if !path.canonicalize()?.starts_with(root) {
+        let resolved = path.canonicalize()?;
+        if !resolved.starts_with(root) {
             return Err(SfvError::Unrepresentable(format!(
                 "{name:?} escapes the manifest directory"
             )));
         }
+        // The leaf may not exist until publication. Compare its resolved parent.
+        if resolved == root && parts.as_path() == Path::new(output_name) {
+            return Ok(true);
+        }
     }
-    Ok(())
+    Ok(false)
 }
 
 /// Writes a manifest of `(relative path, checksum)` pairs, sorted by path
@@ -274,8 +280,11 @@ pub fn write_sfv<P: AsRef<Path>>(
     }
 
     let root = manifest_root(manifest)?;
-    for (name, _) in &rows {
-        check_write_path(&root, name)?;
+    let mut checked = Vec::with_capacity(rows.len());
+    for row in rows {
+        if !is_output_alias(&root, &row.0, output_name)? {
+            checked.push(row);
+        }
     }
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);
@@ -298,7 +307,7 @@ pub fn write_sfv<P: AsRef<Path>>(
             Err(error) => return Err(error.into()),
         }
     };
-    let result = stage(file, &rows).and_then(|()| match fs::hard_link(&staged, manifest) {
+    let result = stage(file, &checked).and_then(|()| match fs::hard_link(&staged, manifest) {
         Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
             Err(SfvError::Exists(manifest.to_owned()))
         }

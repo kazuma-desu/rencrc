@@ -68,6 +68,37 @@ fn write_sorted() {
     assert_eq!(leftovers.len(), 1);
 }
 
+#[cfg(unix)]
+#[test]
+fn writer_skips_output_through_directory_aliases() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempdir().unwrap();
+    let root = dir.path();
+    write_media(root, "other/a.sfv");
+    symlink(".", root.join("here")).unwrap();
+    symlink("here", root.join("chain")).unwrap();
+    symlink("..", root.join("other/back")).unwrap();
+    let manifest = root.join("a.sfv");
+
+    write_sfv(
+        &manifest,
+        [
+            ("a.sfv", 1),
+            ("here/a.sfv", 2),
+            ("chain/here/a.sfv", 3),
+            ("other/back/a.sfv", 4),
+            ("other/a.sfv", 0xcbf4_3926),
+            ("here/missing/a.sfv", 5),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(manifest).unwrap(),
+        "here/missing/a.sfv 00000005\nother/a.sfv CBF43926\n"
+    );
+}
+
 #[test]
 fn supplied() {
     assert_eq!(parse_crc("cbf43926").unwrap(), 0xcbf4_3926);
@@ -311,7 +342,7 @@ fn writer_rejects_escaping_links() {
     symlink(&secret, dir.path().join("direct")).unwrap();
     symlink(outside.path(), dir.path().join("link")).unwrap();
 
-    for name in ["direct", "link/secret", "link/missing"] {
+    for name in ["direct", "link/secret", "link/missing", "link/out.sfv"] {
         for path in [&output, &keep] {
             let result = write_sfv(path, [("absent", 1), (name, 2)]);
             assert!(
