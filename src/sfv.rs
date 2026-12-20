@@ -71,19 +71,47 @@ pub fn parse_crc(text: &str) -> Result<u32, SfvError> {
     }
 }
 
-/// Reads a manifest, resolving every record against the manifest directory
+fn manifest_root(manifest: &Path) -> io::Result<PathBuf> {
+    manifest
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .canonicalize()
+}
+
+fn open_manifest(manifest: &Path) -> io::Result<File> {
+    let require_regular = |metadata: fs::Metadata| {
+        if metadata.is_file() {
+            Ok(())
+        } else {
+            Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "manifest is not a regular file",
+            ))
+        }
+    };
+    require_regular(fs::metadata(manifest)?)?;
+    // The path can become a FIFO between metadata and open.
+    let mut options = OpenOptions::new();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.custom_flags(libc::O_NONBLOCK);
+    }
+    let file = options.read(true).open(manifest)?;
+    require_regular(file.metadata()?)?;
+    Ok(file)
+}
+
+/// Reads a regular manifest, resolving every record against the manifest directory
 /// (never the process working directory) and requiring each file to exist
 /// inside that directory.
 ///
 /// # Errors
 /// Fails on I/O errors and on the first invalid record, naming its line.
 pub fn read_sfv(manifest: &Path) -> Result<Vec<SfvEntry>, SfvError> {
-    let root = manifest
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."))
-        .canonicalize()?;
-    let mut reader = BufReader::new(File::open(manifest)?);
+    let root = manifest_root(manifest)?;
+    let mut reader = BufReader::new(open_manifest(manifest)?);
     let mut entries = Vec::new();
     let mut seen = HashSet::new();
     let mut raw = Vec::new();
@@ -160,6 +188,9 @@ fn normalize_read(raw: &str) -> Result<String, String> {
     if parts.is_empty() {
         return Err("empty file name".into());
     }
+    if slashed.ends_with('/') || slashed.ends_with("/.") {
+        return Err(format!("{raw:?} ends with a directory component"));
+    }
     Ok(parts.join("/"))
 }
 
@@ -191,6 +222,25 @@ fn normalize_write(raw: &Path) -> Result<String, SfvError> {
     Ok(text.to_owned())
 }
 
+fn check_write_path(root: &Path, name: &str) -> Result<(), SfvError> {
+    let mut path = root.to_owned();
+    for part in Path::new(name) {
+        path.push(part);
+        // Missing names are allowed, but not through a link outside the root.
+        match path.symlink_metadata() {
+            Err(error) if error.kind() == io::ErrorKind::NotFound => break,
+            Err(error) => return Err(error.into()),
+            Ok(_) => {}
+        }
+        if !path.canonicalize()?.starts_with(root) {
+            return Err(SfvError::Unrepresentable(format!(
+                "{name:?} escapes the manifest directory"
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Writes a manifest of `(relative path, checksum)` pairs, sorted by path
 /// with uppercase checksums. An entry naming the manifest itself is skipped.
 /// The manifest is staged beside its destination and linked into place only
@@ -198,8 +248,8 @@ fn normalize_write(raw: &Path) -> Result<String, SfvError> {
 ///
 /// # Errors
 /// [`SfvError::Unrepresentable`] for names that cannot round-trip or are
-/// duplicated, [`SfvError::Exists`] when `manifest` exists, else I/O errors.
-/// Nothing is left behind on failure.
+/// duplicated or escape the manifest directory, [`SfvError::Exists`] when
+/// `manifest` exists, else I/O errors. Missing entries are allowed.
 pub fn write_sfv<P: AsRef<Path>>(
     manifest: &Path,
     entries: impl IntoIterator<Item = (P, u32)>,
@@ -221,6 +271,11 @@ pub fn write_sfv<P: AsRef<Path>>(
             "duplicate entry {:?}",
             pair[0].0
         )));
+    }
+
+    let root = manifest_root(manifest)?;
+    for (name, _) in &rows {
+        check_write_path(&root, name)?;
     }
 
     static COUNTER: AtomicU64 = AtomicU64::new(0);

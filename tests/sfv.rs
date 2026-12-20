@@ -89,7 +89,11 @@ fn invalid() {
     let dir = tempdir().unwrap();
     write_media(dir.path(), "ok.mkv");
     let manifest = dir.path().join("m.sfv");
-    let cases: [(&str, usize); 11] = [
+    let cases = [
+        ("; c\nok.mkv/ CBF43926\n", 2),
+        ("ok.mkv/. CBF43926\n", 1),
+        ("ok.mkv\\ CBF43926\n", 1),
+        ("ok.mkv\\. CBF43926\n", 1),
         ("../escape.mkv CBF43926\n", 1),
         ("a/../ok.mkv CBF43926\n", 1),
         ("a\\..\\ok.mkv CBF43926\n", 1),
@@ -214,6 +218,60 @@ fn not_regular() {
 
 #[cfg(unix)]
 #[test]
+fn fifo_manifest_without_writer() {
+    use std::process::Command;
+    use std::time::{Duration, Instant};
+
+    const CHILD: &str = "RENCRC_TEST_FIFO_MANIFEST";
+    if let Some(pipe) = std::env::var_os(CHILD) {
+        let error = read_sfv(Path::new(&pipe)).unwrap_err();
+        assert!(matches!(error, SfvError::Io(e) if e.kind() == std::io::ErrorKind::InvalidInput));
+        std::process::exit(42); // A filter matching zero tests must not pass.
+    }
+
+    let dir = tempdir().unwrap();
+    let pipe = dir.path().join("manifest");
+    assert!(
+        Command::new("mkfifo")
+            .arg(&pipe)
+            .status()
+            .unwrap()
+            .success()
+    );
+    let mut child = Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", "fifo_manifest_without_writer"])
+        .env(CHILD, pipe)
+        .spawn()
+        .unwrap();
+    let deadline = Instant::now() + Duration::from_secs(2);
+    loop {
+        if let Some(status) = child.try_wait().unwrap() {
+            assert_eq!(status.code(), Some(42));
+            return;
+        }
+        if Instant::now() >= deadline {
+            child.kill().unwrap();
+            child.wait().unwrap();
+            panic!("reading a writerless FIFO blocked");
+        }
+        std::thread::park_timeout(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn nonregular_manifest() {
+    let dir = tempdir().unwrap();
+    let reject = |path: &Path| {
+        let error = read_sfv(path).unwrap_err();
+        assert!(matches!(error, SfvError::Io(e) if e.kind() == std::io::ErrorKind::InvalidInput));
+    };
+    reject(dir.path());
+    #[cfg(unix)]
+    reject(Path::new("/dev/null"));
+}
+
+#[cfg(unix)]
+#[test]
 fn special_file() {
     let dir = tempdir().unwrap();
     let fifo = std::ffi::CString::new(dir.path().join("pipe").to_str().unwrap()).unwrap();
@@ -236,4 +294,34 @@ fn link_escape() {
     fs::write(&manifest, "link/secret.mkv CBF43926\n").unwrap();
     let error = read_sfv(&manifest).unwrap_err();
     assert!(error.to_string().contains("line 1"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn writer_rejects_escaping_links() {
+    use std::os::unix::fs::symlink;
+
+    let dir = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    let secret = outside.path().join("secret");
+    let keep = dir.path().join("keep.sfv");
+    let output = dir.path().join("out.sfv");
+    fs::write(&secret, b"outside").unwrap();
+    fs::write(&keep, b"keep\0me").unwrap();
+    symlink(&secret, dir.path().join("direct")).unwrap();
+    symlink(outside.path(), dir.path().join("link")).unwrap();
+
+    for name in ["direct", "link/secret", "link/missing"] {
+        for path in [&output, &keep] {
+            let result = write_sfv(path, [("absent", 1), (name, 2)]);
+            assert!(
+                matches!(result, Err(SfvError::Unrepresentable(_))),
+                "{name}"
+            );
+            assert!(!output.try_exists().unwrap());
+            assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 3);
+            assert_eq!(fs::read(&keep).unwrap(), b"keep\0me");
+            assert_eq!(fs::read(&secret).unwrap(), b"outside");
+        }
+    }
 }
