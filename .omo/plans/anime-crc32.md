@@ -178,15 +178,28 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Acceptance and QA: `uname -sm` and retained native run inventories must identify Linux x86_64; reject Windows/macOS coverage without actual native evidence. Record unavailable platforms and reproduce the limitation in `.omo/evidence/task-13-harness.md`. No production edits.
   Commit: N | harness evidence only
 
+- [x] 14. Reject nonregular SFV manifest inputs without hanging
+  Also address F1: reject escaping link entries before publishing a manifest, reject terminal slash/dot records instead of silently changing the filename. Preserve lexical writing for absent normal paths. Regress with a symlink to an outside directory, no output or stage left behind.
+  Recommended task executor category: deep
+  Closes: GAP-1, F2 D2. References: src/sfv.rs read_sfv; tests/sfv.rs; F2-verify.md. In the final worktree after ongoing audits, guard the manifest itself before open, open nonblocking on Unix, check the actual handle is regular before reading. Preserve ordinary file behavior. Do not alter discovery or rename tasks.
+  Acceptance and QA: `cargo test --locked --test sfv`, plus disposable external consumer under `timeout 2` reading a no-writer FIFO and a regular manifest; first must reject without timeout, second must return CBF43926. Check directories and device inputs. Record regression red/green, cleanup and independent reproduction in `.omo/evidence/task-14/`.
+  Commit: Y | fix(sfv): reject nonregular manifests before reading
+
+- [x] 15. Exclude the SFV output through directory aliases
+  Recommended task executor category: deep
+  Closes: GAP-1, F1. References: src/sfv.rs write_sfv, tests/sfv.rs, F1-linux-x86_64-verify.md. Exclude the resolved output parent plus basename, preserving distinct subdirectories, ordinary missing entries and containment checks.
+  Acceptance and QA: `cargo test --locked --test sfv` and external consumer writing a.sfv with here pointing to dot. Both a.sfv and here/a.sfv must be omitted, other/a.sfv retained. Retest collisions and escaping links. Evidence `.omo/evidence/task-15/`.
+  Commit: Y | fix(sfv): exclude output through directory aliases
+
 ## Final verification wave
 > Runs in parallel after ALL todos. ALL must APPROVE. Surface results and wait for the user's explicit okay before declaring complete.
-- [ ] F1. Plan compliance audit
+- [x] F1. Plan compliance audit — confirmed landed Linux library only at bec7294; nine unmet tasks, not release approval
   Compare each accepted rule and matrix edge against code and evidence; reject missing native platforms or skipped GPU prototype. Save `F1.md`.
-- [ ] F2. Code quality review
+- [x] F2. Code quality review — confirmed for landed Linux library at d9b15d9; Cargo reservations warn
   `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, `cargo test --workspace --all-features --locked`, `cargo test --doc --locked`, equivalent checks in isolated experiment. Inspect OS boundaries and unsafe blocks. Save `F2.txt`.
-- [ ] F3. Real manual QA
+- [x] F3. Real manual QA — landed library only: 24 proposals, zero actual renames; packaged UI and cancellation unverified
   Agent drives packaged CLI, PTY and desktop on fresh copies of the 24-file conflict batch; attest 22 changes and both sentinels intact. Check cancellation and cleanup. Save `F3/`.
-- [ ] F4. Ideal-state fidelity
+- [x] F4. Ideal-state fidelity — partial scope reconciled: IS-1/2/4 partial, IS-3 absent, GPU not measured
   Reconcile table below, recompute GPU verdict from raw trials and reject misleading success, missing native evidence or unresolved unsafe renames. Save `F4.md`.
 
 ## Commit strategy
