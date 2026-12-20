@@ -1,0 +1,239 @@
+use std::fs;
+use std::path::Path;
+
+use rencrc::calculate;
+use rencrc::sfv::{SfvError, parse_crc, read_sfv, write_sfv};
+use tempfile::tempdir;
+
+fn write_media(root: &Path, name: &str) {
+    let path = root.join(name);
+    fs::create_dir_all(path.parent().unwrap()).unwrap();
+    fs::write(path, b"123456789").unwrap();
+}
+
+#[test]
+fn nested() {
+    let dir = tempdir().unwrap();
+    write_media(dir.path(), "Season 1/01.mkv");
+    let manifest = dir.path().join("release.sfv");
+    let crc = calculate(&b"123456789"[..]).unwrap();
+    write_sfv(&manifest, [("Season 1/01.mkv", crc)]).unwrap();
+    assert_eq!(
+        fs::read_to_string(&manifest).unwrap(),
+        "Season 1/01.mkv CBF43926\n"
+    );
+
+    let entries = read_sfv(&manifest).unwrap();
+    assert_eq!(entries.len(), 1);
+    assert_eq!(entries[0].name, "Season 1/01.mkv");
+    assert_eq!(entries[0].crc, 0xcbf4_3926);
+    assert_eq!(
+        entries[0].path,
+        dir.path().canonicalize().unwrap().join("Season 1/01.mkv")
+    );
+}
+
+#[test]
+fn formats() {
+    let dir = tempdir().unwrap();
+    write_media(dir.path(), "Season 1/01.mkv");
+    write_media(dir.path(), "a b  c.mkv");
+    let manifest = dir.path().join("x.sfv");
+    let text = "\u{feff}; generated\r\n\r\n  ; indented comment\r\nSeason 1\\01.mkv\tcbf43926\r\na b  c.mkv   CBF43926  \r\n";
+    fs::write(&manifest, text).unwrap();
+    let entries = read_sfv(&manifest).unwrap();
+    let names: Vec<_> = entries.iter().map(|e| e.name.as_str()).collect();
+    assert_eq!(names, ["Season 1/01.mkv", "a b  c.mkv"]);
+    assert!(entries.iter().all(|e| e.crc == 0xcbf4_3926));
+}
+
+#[test]
+fn write_sorted() {
+    let dir = tempdir().unwrap();
+    let manifest = dir.path().join("out.sfv");
+    write_sfv(
+        &manifest,
+        [
+            ("b.mkv", 0xab_u32),
+            ("out.sfv", 1),
+            ("a/z.mkv", 0xdead_beef),
+        ],
+    )
+    .unwrap();
+    assert_eq!(
+        fs::read_to_string(&manifest).unwrap(),
+        "a/z.mkv DEADBEEF\nb.mkv 000000AB\n"
+    );
+    let leftovers: Vec<_> = fs::read_dir(dir.path()).unwrap().collect();
+    assert_eq!(leftovers.len(), 1);
+}
+
+#[test]
+fn supplied() {
+    assert_eq!(parse_crc("cbf43926").unwrap(), 0xcbf4_3926);
+    for bad in [
+        "",
+        "cbf4392",
+        "cbf439260",
+        "0xcbf4392",
+        "cbf4392g",
+        " cbf43926",
+        "cbf43926\n",
+    ] {
+        assert!(parse_crc(bad).is_err(), "{bad:?}");
+    }
+}
+
+#[test]
+fn invalid() {
+    let dir = tempdir().unwrap();
+    write_media(dir.path(), "ok.mkv");
+    let manifest = dir.path().join("m.sfv");
+    let cases: [(&str, usize); 11] = [
+        ("../escape.mkv CBF43926\n", 1),
+        ("a/../ok.mkv CBF43926\n", 1),
+        ("a\\..\\ok.mkv CBF43926\n", 1),
+        ("/etc/passwd CBF43926\n", 1),
+        ("C:\\x.mkv CBF43926\n", 1),
+        ("; c\nmissing.mkv CBF43926\n", 2),
+        ("ok.mkv CBF43926\nok.mkv CBF43926\n", 2),
+        ("ok.mkv CBF43926\n./ok.mkv 00000000\n", 2),
+        ("ok.mkv CBF4392G\n", 1),
+        ("ok.mkv CBF439\n", 1),
+        ("\nCBF43926\n", 2),
+    ];
+    for (text, line) in cases {
+        fs::write(&manifest, text).unwrap();
+        let error = read_sfv(&manifest).unwrap_err();
+        assert!(
+            error.to_string().contains(&format!("line {line}")),
+            "{text:?}: {error}"
+        );
+    }
+    fs::write(&manifest, b"ok.mkv CBF43926\n\xff\n").unwrap();
+    assert!(
+        read_sfv(&manifest)
+            .unwrap_err()
+            .to_string()
+            .contains("line 2")
+    );
+
+    let sentinel = dir.path().join("keep.sfv");
+    fs::write(&sentinel, "sentinel").unwrap();
+    let error = write_sfv(&sentinel, [("ok.mkv", 1_u32)]).unwrap_err();
+    assert!(matches!(error, SfvError::Exists(_)));
+    assert_eq!(fs::read_to_string(&sentinel).unwrap(), "sentinel");
+    let count = fs::read_dir(dir.path()).unwrap().count();
+    assert_eq!(count, 3, "no staged leftovers");
+}
+
+#[test]
+fn unrepresentable() {
+    let dir = tempdir().unwrap();
+    let manifest = dir.path().join("o.sfv");
+    for name in [
+        "a\nb.mkv",
+        "a\rb.mkv",
+        ";c.mkv",
+        " lead.mkv",
+        "trail.mkv ",
+        "a\\b.mkv",
+        "../x.mkv",
+        "/abs.mkv",
+        "",
+        "a/./b.mkv",
+    ] {
+        assert!(write_sfv(&manifest, [(name, 1_u32)]).is_err(), "{name:?}");
+    }
+    assert!(write_sfv(&manifest, [("a.mkv", 1_u32), ("a.mkv", 2)]).is_err());
+    assert!(!manifest.exists());
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 0);
+}
+
+#[test]
+fn stage_collision() {
+    let dir = tempdir().unwrap();
+    let pid = std::process::id();
+    for n in 0..50 {
+        fs::write(
+            dir.path().join(format!(".edge.sfv.{pid}.{n}.tmp")),
+            "unrelated",
+        )
+        .unwrap();
+    }
+    let manifest = dir.path().join("edge.sfv");
+    write_sfv(&manifest, [("a.mkv", 0xcbf4_3926_u32)]).unwrap();
+    assert_eq!(fs::read_to_string(&manifest).unwrap(), "a.mkv CBF43926\n");
+    for n in 0..50 {
+        let stage = dir.path().join(format!(".edge.sfv.{pid}.{n}.tmp"));
+        assert_eq!(fs::read_to_string(stage).unwrap(), "unrelated");
+    }
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 51);
+}
+
+#[test]
+fn bom_ambiguity() {
+    let dir = tempdir().unwrap();
+    let manifest = dir.path().join("edge.sfv");
+    assert!(write_sfv(&manifest, [("\u{feff};lost", 0xcbf4_3926_u32)]).is_err());
+    assert!(write_sfv(&manifest, [("\u{feff}a.mkv", 0xcbf4_3926_u32)]).is_err());
+    assert!(!manifest.exists());
+}
+
+#[test]
+fn normalized_drive() {
+    let dir = tempdir().unwrap();
+    let manifest = dir.path().join("m.sfv");
+    fs::write(&manifest, "./C:test CBF43926\n").unwrap();
+    let error = read_sfv(&manifest).unwrap_err().to_string();
+    assert!(error.starts_with("line 1:"), "{error}");
+    assert!(error.contains("drive prefix"), "{error}");
+}
+
+#[test]
+fn unicode_separator() {
+    let dir = tempdir().unwrap();
+    write_media(dir.path(), "Season 1/01.mkv");
+    let manifest = dir.path().join("m.sfv");
+    fs::write(&manifest, "Season 1/01.mkv\u{a0}CBF43926\n").unwrap();
+    let entries = read_sfv(&manifest).unwrap();
+    assert_eq!(entries[0].name, "Season 1/01.mkv");
+    assert_eq!(entries[0].crc, 0xcbf4_3926);
+}
+
+#[test]
+fn not_regular() {
+    let dir = tempdir().unwrap();
+    write_media(dir.path(), "Season 1/01.mkv");
+    let manifest = dir.path().join("m.sfv");
+    fs::write(&manifest, "; c\nSeason 1 CBF43926\n").unwrap();
+    let error = read_sfv(&manifest).unwrap_err();
+    assert!(error.to_string().contains("line 2"), "{error}");
+    assert!(error.to_string().contains("regular"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn special_file() {
+    let dir = tempdir().unwrap();
+    let fifo = std::ffi::CString::new(dir.path().join("pipe").to_str().unwrap()).unwrap();
+    assert_eq!(unsafe { libc::mkfifo(fifo.as_ptr(), 0o600) }, 0);
+    let manifest = dir.path().join("m.sfv");
+    fs::write(&manifest, "pipe CBF43926\n").unwrap();
+    let error = read_sfv(&manifest).unwrap_err();
+    assert!(error.to_string().contains("line 1"), "{error}");
+    assert!(error.to_string().contains("regular"), "{error}");
+}
+
+#[cfg(unix)]
+#[test]
+fn link_escape() {
+    let dir = tempdir().unwrap();
+    let outside = tempdir().unwrap();
+    fs::write(outside.path().join("secret.mkv"), b"x").unwrap();
+    std::os::unix::fs::symlink(outside.path(), dir.path().join("link")).unwrap();
+    let manifest = dir.path().join("m.sfv");
+    fs::write(&manifest, "link/secret.mkv CBF43926\n").unwrap();
+    let error = read_sfv(&manifest).unwrap_err();
+    assert!(error.to_string().contains("line 1"), "{error}");
+}

@@ -1,1 +1,265 @@
+//! SFV manifests: streaming read and no-clobber atomic write.
 
+use std::collections::HashSet;
+use std::fmt;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufRead, BufReader, BufWriter, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+/// One manifest record resolved against the manifest directory.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SfvEntry {
+    /// Normalized relative name using `/` separators.
+    pub name: String,
+    /// Existing file inside the canonical manifest directory.
+    pub path: PathBuf,
+    pub crc: u32,
+}
+
+#[derive(Debug)]
+pub enum SfvError {
+    Io(io::Error),
+    /// A malformed record, or a record that is unsafe or unusable.
+    Line {
+        line: usize,
+        message: String,
+    },
+    /// A name or checksum that cannot be written back losslessly.
+    Unrepresentable(String),
+    /// The output manifest already exists and was left untouched.
+    Exists(PathBuf),
+}
+
+impl fmt::Display for SfvError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Io(error) => write!(f, "{error}"),
+            Self::Line { line, message } => write!(f, "line {line}: {message}"),
+            Self::Unrepresentable(message) => write!(f, "not representable in SFV: {message}"),
+            Self::Exists(path) => write!(f, "{} already exists", path.display()),
+        }
+    }
+}
+
+impl std::error::Error for SfvError {
+    fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+        match self {
+            Self::Io(error) => Some(error),
+            _ => None,
+        }
+    }
+}
+
+impl From<io::Error> for SfvError {
+    fn from(error: io::Error) -> Self {
+        Self::Io(error)
+    }
+}
+
+/// Parses a supplied checksum: exactly eight hexadecimal digits.
+///
+/// # Errors
+/// Returns [`SfvError::Unrepresentable`] for any other text.
+pub fn parse_crc(text: &str) -> Result<u32, SfvError> {
+    if text.len() == 8 && text.bytes().all(|b| b.is_ascii_hexdigit()) {
+        Ok(u32::from_str_radix(text, 16).expect("eight hex digits fit u32"))
+    } else {
+        Err(SfvError::Unrepresentable(format!(
+            "checksum {text:?} is not eight hex digits"
+        )))
+    }
+}
+
+/// Reads a manifest, resolving every record against the manifest directory
+/// (never the process working directory) and requiring each file to exist
+/// inside that directory.
+///
+/// # Errors
+/// Fails on I/O errors and on the first invalid record, naming its line.
+pub fn read_sfv(manifest: &Path) -> Result<Vec<SfvEntry>, SfvError> {
+    let root = manifest
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .canonicalize()?;
+    let mut reader = BufReader::new(File::open(manifest)?);
+    let mut entries = Vec::new();
+    let mut seen = HashSet::new();
+    let mut raw = Vec::new();
+    let mut line = 0;
+    loop {
+        raw.clear();
+        if reader.read_until(b'\n', &mut raw)? == 0 {
+            return Ok(entries);
+        }
+        line += 1;
+        let fail = |message: String| SfvError::Line { line, message };
+        let bytes = if line == 1 {
+            raw.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&raw)
+        } else {
+            &raw
+        };
+        let text = std::str::from_utf8(bytes).map_err(|_| fail("invalid UTF-8".into()))?;
+        let text = text.trim_end_matches(['\n', '\r']);
+        if text.trim().is_empty() || text.trim_start().starts_with(';') {
+            continue;
+        }
+        let text = text.trim_end();
+        let (split, separator) = text
+            .char_indices()
+            .rev()
+            .find(|(_, c)| c.is_whitespace())
+            .ok_or_else(|| fail("missing file name or checksum".into()))?;
+        let crc = parse_crc(&text[split + separator.len_utf8()..])
+            .map_err(|error| fail(error.to_string()))?;
+        let name = normalize_read(text[..split].trim()).map_err(fail)?;
+        if !seen.insert(name.clone()) {
+            return Err(fail(format!("duplicate entry {name:?}")));
+        }
+        let joined = root.join(&name);
+        let path = joined.canonicalize().map_err(|error| {
+            if error.kind() == io::ErrorKind::NotFound {
+                fail(format!("missing file {name:?}"))
+            } else {
+                fail(format!("cannot resolve {name:?}: {error}"))
+            }
+        })?;
+        if !path.starts_with(&root) {
+            return Err(fail(format!("{name:?} escapes the manifest directory")));
+        }
+        if !fs::metadata(&path)?.is_file() {
+            return Err(fail(format!("{name:?} is not a regular file")));
+        }
+        entries.push(SfvEntry { name, path, crc });
+    }
+}
+
+fn normalize_read(raw: &str) -> Result<String, String> {
+    if raw.contains('\0') {
+        return Err("name contains NUL".into());
+    }
+    let slashed = raw.replace('\\', "/");
+    let mut parts = Vec::new();
+    for (index, part) in slashed.split('/').enumerate() {
+        if index == 0 && part.is_empty() && slashed.len() > 1 {
+            return Err(format!("absolute path {raw:?} is not allowed"));
+        }
+        match part {
+            "" | "." => {}
+            ".." => return Err(format!("{raw:?} contains '..'")),
+            _ => parts.push(part),
+        }
+    }
+    if parts
+        .first()
+        .is_some_and(|first| is_drive(first.as_bytes()))
+    {
+        return Err(format!("drive prefix in {raw:?} is not allowed"));
+    }
+    if parts.is_empty() {
+        return Err("empty file name".into());
+    }
+    Ok(parts.join("/"))
+}
+
+fn is_drive(part: &[u8]) -> bool {
+    part.len() >= 2 && part[0].is_ascii_alphabetic() && part[1] == b':'
+}
+
+fn normalize_write(raw: &Path) -> Result<String, SfvError> {
+    let bad = |why: &str| SfvError::Unrepresentable(format!("{raw:?}: {why}"));
+    let text = raw.to_str().ok_or_else(|| bad("not valid UTF-8"))?;
+    if text.is_empty() {
+        return Err(bad("empty"));
+    }
+    if text.chars().any(|c| matches!(c, '\n' | '\r' | '\0' | '\\')) {
+        return Err(bad("contains newline, NUL or backslash"));
+    }
+    if text.trim() != text {
+        return Err(bad("leading or trailing whitespace"));
+    }
+    if text.starts_with(';') || text.starts_with('\u{feff}') {
+        return Err(bad("would read back as a comment or be taken for a BOM"));
+    }
+    if text.starts_with('/') || is_drive(text.as_bytes()) {
+        return Err(bad("absolute path"));
+    }
+    if text.split('/').any(|part| matches!(part, "" | "." | "..")) {
+        return Err(bad("empty, '.' or '..' component"));
+    }
+    Ok(text.to_owned())
+}
+
+/// Writes a manifest of `(relative path, checksum)` pairs, sorted by path
+/// with uppercase checksums. An entry naming the manifest itself is skipped.
+/// The manifest is staged beside its destination and linked into place only
+/// after it was written completely; an existing manifest is never replaced.
+///
+/// # Errors
+/// [`SfvError::Unrepresentable`] for names that cannot round-trip or are
+/// duplicated, [`SfvError::Exists`] when `manifest` exists, else I/O errors.
+/// Nothing is left behind on failure.
+pub fn write_sfv<P: AsRef<Path>>(
+    manifest: &Path,
+    entries: impl IntoIterator<Item = (P, u32)>,
+) -> Result<(), SfvError> {
+    let output_name = manifest
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(|| SfvError::Unrepresentable(format!("output name {manifest:?}")))?;
+    let mut rows = Vec::new();
+    for (path, crc) in entries {
+        let name = normalize_write(path.as_ref())?;
+        if name != output_name {
+            rows.push((name, crc));
+        }
+    }
+    rows.sort();
+    if let Some(pair) = rows.windows(2).find(|pair| pair[0].0 == pair[1].0) {
+        return Err(SfvError::Unrepresentable(format!(
+            "duplicate entry {:?}",
+            pair[0].0
+        )));
+    }
+
+    static COUNTER: AtomicU64 = AtomicU64::new(0);
+    let mut attempts = 0;
+    let (staged, file) = loop {
+        let staged = manifest.with_file_name(format!(
+            ".{output_name}.{}.{}.tmp",
+            std::process::id(),
+            COUNTER.fetch_add(1, Ordering::Relaxed)
+        ));
+        match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&staged)
+        {
+            Ok(file) => break (staged, file),
+            Err(error) if error.kind() == io::ErrorKind::AlreadyExists && attempts < 100 => {
+                attempts += 1;
+            }
+            Err(error) => return Err(error.into()),
+        }
+    };
+    let result = stage(file, &rows).and_then(|()| match fs::hard_link(&staged, manifest) {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
+            Err(SfvError::Exists(manifest.to_owned()))
+        }
+        other => other.map_err(SfvError::from),
+    });
+    let _ = fs::remove_file(&staged);
+    result
+}
+
+fn stage(file: File, rows: &[(String, u32)]) -> Result<(), SfvError> {
+    let mut out = BufWriter::new(file);
+    for (name, crc) in rows {
+        writeln!(out, "{name} {crc:08X}")?;
+    }
+    out.into_inner()
+        .map_err(io::IntoInnerError::into_error)?
+        .sync_all()?;
+    Ok(())
+}
