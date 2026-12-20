@@ -77,7 +77,7 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
 ## Todos
 > Implementation + Test = ONE todo. Never separate.
 <!-- APPEND TASK BATCHES BELOW THIS LINE WITH edit/apply_patch - never rewrite the headers above. -->
-- [ ] 1. Establish a streaming Rust library and independent fixtures
+- [x] 1. Establish a streaming Rust library and independent fixtures
   Recommended task executor category: deep
   Closes: GAP-2, GAP-4 | W1 | Dependencies and write ownership: matrix.
   References: Scope root contract, XenCRC core/crc32.py:57, https://docs.rs/crc32fast/ and https://pkg.go.dev/hash/crc32. Use stable Rust 2024, one package `rencrc`, library default. Explicit Cargo binary targets `rencrc`, `rencrc-tui`, `rencrc-gui` require `cli`, `tui`, `gui` respectively, using clap, ratatui/crossterm and a desktop dependency selected by task 12. Reserve compilable entry files at matrix paths (`main.rs` for directories) returning nonzero unavailable until W4, and W2 module files. Lock compatible dependencies (serde/serde_json, regex, tempfile, OS bindings rustix/windows-sys/libc). Keep UI and GPU dependencies out of minimal library build. Pin exact toolchain in rust-toolchain.toml. Document accepted terms in GLOSSARY.md.
@@ -85,7 +85,7 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Acceptance and QA: `cargo test --lib stream_vectors` covers empty, standard vector, one-byte reads and randomized boundaries against independent oracle; `cargo test --lib stream_fault` injects a mid-read error and asserts no checksum. `cargo check --lib --no-default-features` succeeds. Evidence `task-1-stream.txt`.
   Commit: Y | feat(core): stream IEEE checksums without loading whole files
 
-- [ ] 2. Recognize exact tag spans and transform filenames losslessly
+- [x] 2. Recognize exact tag spans and transform filenames losslessly
   Recommended task executor category: deep
   Closes: GAP-1 | W2 | References: XenCRC core/patterns.py safe/unsafe tables and :336; IS-1.
   Public `extract` returns non-overlapping byte spans in basename order with normalized u32 values. Strict: matched `[]`, `()`, `{}` enclosing exactly eight ASCII hex digits anywhere in the stem. A leading candidate before other title text needs explicit selection even alone. Extended additionally accepts bounded dot, dash, underscore, tilde or space-delimited eight hex tokens; exclude delimiters from bare token span, deduplicate spans, reject overlaps. Custom replaces defaults with one bounded Rust regex (≤1 KiB, compiled size ≤1 MiB), exactly one capture of eight ASCII hex digits, full nonempty match is the editable tag. Reject separators, invalid capture results and invalid expressions before edits. Use native paths; report undecodable names unsupported for tag work without lossy writes.
@@ -94,14 +94,14 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Also assert exact output for `[Group] Show - 01 [20240101] [DEADBEEF].mkv` (ambiguous), `[DEADBEEF].mkv` (refuse empty stem), `[DEADBEEF] Show.mkv` (selected removal retains leading space), `.hidden`, extensionless names, platform length overflow and non-UTF names. Treat CLI paths literally, not as globs.
   Commit: Y | feat(tags): preserve unrelated release name characters
 
-- [ ] 3. Resolve supplied checksums and create or load SFV manifests
+- [x] 3. Resolve supplied checksums and create or load SFV manifests
   Recommended task executor category: unspecified-low
   Closes: GAP-1, GAP-2 | W2 | References: python-zencrc/zencrc/crc32.py parse_sfv_line, xencrc/tests/data/sfv_samples, IS-1.
   Public `read_sfv` and `write_sfv` stream UTF-8, optional input BOM, LF/CRLF, blank and semicolon comment lines, parse last whitespace-separated eight-digit hex token preserving embedded spaces. Resolve relative to manifest directory, accept slash/backslash separators; forbid absolute paths, drive prefixes, `..`, links escaping root, duplicate normalized entries and malformed records with line diagnostics. Never resolve against process cwd. Generate sorted relative slash paths, uppercase values, exclude output itself; reject names not losslessly representable including newline or comment ambiguity. Stage in same directory, persist without clobber only after complete success; clean on failure. Supplied literal exactly eight hex digits for one file.
   Acceptance and QA: `cargo test --test sfv nested` writes and rereads `Season 1/01.mkv CBF43926` from another cwd; `cargo test --test sfv invalid` covers traversal, missing file, conflicting duplicate, invalid hex and existing output sentinel preserved. Evidence `task-3-sfv.txt`.
   Commit: Y | feat(sfv): round-trip relative manifests safely
 
-- [ ] 4. Discover inputs and enforce no-overwrite filesystem edits
+- [~] 4. Discover inputs and enforce no-overwrite filesystem edits — blocked: OS-rejected overlong spelling selected a filtered file on attempt 3 (.omo/evidence/task-4-verify3.md)
   Recommended task executor category: deep
   Closes: GAP-1 | W2 | References: XenCRC core/filename.py:219, IS-1, native rename documentation for each OS.
   Select all immediate regular files including hidden files; opt-in recursion and case-insensitive video filter `.mkv .mp4 .avi .webm .mov .m4v .ts .m2ts .mpg .mpeg .wmv .ogv`. Explicit regular files always accepted. Sort native paths deterministically, deduplicate repeated paths (not distinct hardlink names), report inaccessible inputs, skip symlinks/reparse points and special files without following them. Warn for same-directory matching subtitle stems with optional language suffix (`.ass .ssa .srt .vtt .sub .idx`), never propagate video tags. Independently selected companions use their own bytes.
@@ -109,7 +109,7 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Acceptance and QA: `cargo test --test files selection` asserts Show.mkv, Show.en.ass, cover.jpg selected with warning and Extras/ ignored until recursion; `cargo test --test files races` injects destination creation and source swap before apply, unsupported primitive and case alias, verifies no clobber. Evidence `task-4-files.txt`.
   Commit: Y | feat(files): select regular inputs and refuse conflicting renames
 
-- [ ] 5. Share job scheduling, verification and preview/apply semantics
+- [~] 5. Share job scheduling, verification and preview/apply semantics — blocked by 4
   Recommended task executor category: deep
   Closes: GAP-1–4 | W3 | References: tasks 1–4 and IS-1–4.
   Public `Job` holds operation, inputs, filters, recognition, output style, sources, optional selection and concurrency. `run(job, cancel, emit)` produces typed per-path results and summary plus immutable preview for writes. `apply(preview, cancel, emit)` consumes it once, revalidates source identity and destination safety, never silently recalculates a changed preview. Replacing requires explicit operation, display old/new. Sequential job queue per process; bounded file workers, initially one, user override 1–16, preserve input order in final results. Coalesce byte progress per worker, emit phase, path, index, bytes/total and terminal status. Cancel between chunks/files and before mutations, join workers, retain completed outcomes, no rollback. No display or subprocess in library.
@@ -118,7 +118,7 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Each successful edit returns exact old/new paths for the caller's rename record, not persistent history or an undo command. Stale inputs are nonwrites and failures (exit 1). Shared queue means common code, not a daemon. CLI `--apply` plans and applies in one invocation; an earlier preview is not persisted. Interactive previews are invalidated on option changes. No lossy case-only workaround; mark conflict if same-entry change cannot be performed safely.
   Commit: Y | feat(jobs): unify comparisons and cancellable rename previews
 
-- [ ] 6. Deliver a scriptable noninteractive CLI
+- [~] 6. Deliver a scriptable noninteractive CLI — blocked by 5
   Recommended task executor category: unspecified-low
   Closes: GAP-1, GAP-2 | W4 | References: task 5 outcome rules; IS-2.
   `rencrc calculate|extract|verify|append|remove|replace|reformat PATH...`, `rencrc sfv create OUTPUT PATH...`, `rencrc sfv verify MANIFEST`. Flags `-r/--recursive`, `--video-only`, `--jobs N`, `--extended` or `--pattern REGEX`, `--select N`, `--format brackets|parentheses|braces`, `--lowercase`, `--filename`, `--sfv PATH`, `--expected HEX`, `--require-tag`, `--apply`, `--json`. Explicit verification sources additive; disallow unrelated flags, require one path for literal or selection. Preview by default, never prompt. Ctrl-C cancels. Exit 0 success including benign skips except empty verification; 1 mismatch, ambiguous, source/destination conflict, strict missing, empty selection or zero comparisons; 2 invalid request or I/O error; 130 cancelled. Highest applicable priority 130 > 2 > 1 > 0.
@@ -127,21 +127,21 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Commit `docs/result-v1.schema.json` with CLI. In the CLI test validate JSON and no ANSI for match 0, mismatch 1, 23 matches plus one missing 0 (strict 1), all missing 1, partial conflicts 1, unreadable then readable 2, and Ctrl-C on progress 130 with complete summary. Syntax errors may use stderr alone.
   Commit: Y | feat(cli): expose scriptable checks and explicit edits
 
-- [ ] 7. Build the keyboard-first TUI
+- [~] 7. Build the keyboard-first TUI — blocked by 5
   Recommended task executor category: visual-engineering
   Closes: GAP-3 | W4 | References: task 5, task 6 operation/option vocabulary (design only).
   `rencrc-tui [PATH...]`: focusable queue, job form, results table, detail inspector and summary. `n` add paths, Tab cycles fields, arrows select, Space toggles, Enter starts read/preview, `/` filters, `a` applies visible reviewed job after confirmation showing total including filtered rows, `c` cancels, `?` help, `q` quit. Include all nine workflows, pattern, source, style, selection, worker and discovery controls. Escape returns without mutation. Show old/new names, warnings and source comparisons without clipping in details. Restore terminal on errors, cancel and quit. No blocking work on render thread.
   Acceptance and QA: `cargo test --features tui --test tui` covers resize, Unicode and all form mappings. Build `cargo build --release --features tui --bin rencrc-tui`; drive real PTY with xterm.js at 100×30 and 60×18: `target/release/rencrc-tui D`, choose Append, Enter, inspect unchanged disk, `a`, confirm Yes, `q`, assert vector tag and restored terminal. Repeat with occupied target and cancel a queued job: conflict visible, sentinel unchanged and no pending edit. Evidence `task-7-tui/` screenshots, transcript, receipts.
   Commit: Y | feat(tui): review queued releases from the keyboard
 
-- [ ] 8. Build the desktop GUI
+- [~] 8. Build the desktop GUI — blocked by 5
   Recommended task executor category: visual-engineering
   Closes: GAP-3 | W4 | References: task 5, task 12 decision and task 6 vocabulary (design only). Use only the winner at its tested revision. For the two-candidate test select Remove, not Append (which skips tagged files).
   `rencrc-gui [PATH...]`: native file/folder pickers and drag/drop, same operation and option controls as TUI, queued jobs with cancellable progress, filterable results and accessible detail/preview table. Show candidate spans, separate source outcomes and conflict/skipped counts, explicit Apply with full job count independent of display filter. Keyboard navigation, text status beyond color, readable long Unicode names; close cancels and joins work. No browser or server.
   Acceptance and QA: `cargo test --features gui --test gui` exercises form mapping and stale-preview invalidation. Build `cargo build --release --features gui --bin rencrc-gui`; launch `target/release/rencrc-gui`, use OS automation to drop D, choose Append → Preview → Apply, verify exact tag and bytes. Repeat with two candidates; Apply blocked until explicit selection, Cancel leaves files intact. Inspect at 1280×800 and 800×600, close window, verify exit. Evidence `task-8-gui/` screenshots and actions.
   Commit: Y | feat(gui): preview release changes on desktop
 
-- [ ] 9. Measure end-to-end CPU and storage baselines
+- [~] 9. Measure end-to-end CPU and storage baselines — blocked by 5
   Recommended task executor category: deep
   Closes: GAP-4 | W4 | References: task 5, XenCRC tests/test_performance.py:19 and core/crc32.py:57.
   Implement `tools/bench.py` and a release job runner. Generate seeded incompressible non-sparse fixtures outside measured time on owned storage after free-space check. One 1 GiB file, season of 12 × 1 GiB, one >4 GiB stream and 1,000 small files. Compare raw sequential reads, pinned XenCRC streaming calculator in isolated environment, and rencrc 64 KiB/1 MiB/4 MiB buffers × 1/2/4/8 workers. Keep data, discovery and reporting equivalent, disable interactive rendering. Record toolchain, commits, OS, drive, cache condition, wall time from process spawn through completed results, throughput, peak RSS, CPU, bytes and CRCs. Test warm separately from file-local eviction with verified storage reads (Linux use per-process I/O counters and file-specific cache advice); never flush system caches. Mark unsupported conditions inconclusive. Simulate short reads and high latency deterministically, not as NAS throughput. No writes to user shares. Keep single-reader default for unknown storage; choose fastest correct median configuration for comparison, ties lower memory then fewer workers.
@@ -149,7 +149,7 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Run XenCRC from an out-of-tree environment with `PYTHONDONTWRITEBYTECODE=1`. Compare `git status --porcelain --ignored` before/after in both old repos. Use 5 GiB and 1,000 × 64 KiB for edges. Require Linux `fincore` zero resident bytes immediately before cold reads, full residency before warm; record actual reads. `python3 tools/bench.py memory --dir D` measures single-worker CPU release peak RSS for 1 MiB and sparse 8 GiB: ≤64 MiB and growth ≤8 MiB; stream oracle, never time sparse data as disk throughput. No speed thresholds in unit tests.
   Commit: Y | perf(bench): measure file workloads against storage and XenCRC
 
-- [ ] 10. Prototype GPU hashing and enforce the shipping decision
+- [~] 10. Prototype GPU hashing and enforce the shipping decision — blocked by 6–9
   Recommended task executor category: ultrabrain
   Closes: GAP-4 | W5 | References: task 9, IS-4, https://zlib.net/manual.html (crc32_combine), https://docs.rs/wgpu/.
   Separate experimental Rust crate with wgpu compute, start on real Radeon 8060S via Vulkan. Process bounded chunks as independent ordered blocks, compute reflected IEEE CRCs with exact byte counts including tail, combine finalized values in file order using length-aware CRC concatenation, never plain XOR. Check empty, unaligned, random split and >4 GiB cases against CPU. Include adapter setup, staging, synchronization, readback, combination and result reporting. Reject software adapters. Reuse task 9 runner; five paired full-season trials alternating order with equivalent cache preparation per pair, warm and verified storage-backed separately. Record device/driver and all paired results. Never generalize a warm win to disk.
@@ -157,20 +157,26 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Acceptance and QA: `python3 tools/bench.py paired --profile season --runs 5 --dir D` captures real adapter samples and verdict; `python3 tools/bench.py self-test --inject device-loss` checks no partial results, `python3 tools/bench.py self-test --inject threshold` checks 80/100 passes, 81/100 fails and mismatched CRC always disqualifies. Evidence `task-10-gpu/` raw JSON, parity and decision.
   Commit: Y | perf(gpu): qualify acceleration against measured CPU jobs
 
-- [ ] 11. Package and prove native parity offline
+- [~] 11. Package and prove native parity offline — blocked by 6–8 and 10
   Recommended task executor category: unspecified-high
   Closes: GAP-1–4 | W6 | References: tasks 1–10, IS-1–4.
   Add README with Rust import example, CLI/JSON schema, conventions, CLI migration notes, limitations, benchmark evidence, supported targets and offline use. Include dependency notices; leave licensing and name clearance to owner before any public release. No publication. Build local release archives (Linux tar.gz, Windows zip, macOS zip with GUI app bundle plus command binaries), SHA-256 checksums, unsigned local test artifacts clearly labeled. Keep optional GPU packaging separate per task 10. Provide `tools/package.py` and native CI matrix definition; no push, service activation or signing credentials. Use authorized native machines only; if unavailable record outstanding evidence, never claim cross-build as native proof.
   Acceptance and QA: on each OS `cargo test --workspace --all-features --locked`, `python3 tools/package.py --local`, unpack into clean path containing spaces, disconnect application network access, run packaged task 6–8 scenarios. `cargo test --all-features --test parity` compares all nine workflows including SFV create/verify, custom selection and conflicting-source fixtures across shared models. Drive each actual UI through each workflow too, compare resulting snapshots, test missing sibling launcher returns nonzero and original bytes intact. Evidence `task-11-native/` per OS, screenshots, inventories and archive digests.
   Commit: Y | build(release): validate offline native packages across platforms
 
-- [ ] 12. Compare GPUI and Rune before committing to a desktop framework
+- [~] 12. Compare GPUI and Rune before committing to a desktop framework — Linux reproduced, Windows and macOS unavailable by owner constraint; no winner (.omo/evidence/task-12-verify.md)
   Recommended task executor category: visual-engineering
   Closes: GAP-3 | W2, before 8 | References: task 1 fixtures, https://www.gpui.rs/, https://github.com/anomalyco/rune and their upstream examples at tested revisions.
   In owned scratch create independent release probes named `gpui-probe` and `rune-probe` using GPUI with compatible Longbridge components and Anomaly Rune with Rune Kit. Verify upstream identities, licenses and supported toolchains, pin exact revisions. No production edits, no dual GUI abstraction. Same 100,000 rows, deterministic 10 Hz progress, Japanese/Chinese/Korean titles, sorting, filtering, keyboard selection, before/after preview, dark/light themes and file drop. Record clean build time, launch-to-ready, idle CPU, peak RSS, scroll frame intervals, accessibility names/focus, screenshots and visual defects per target.
   Acceptance and QA: for each probe in its own root `cargo build --release --locked` after initial lock generation; launch `target/release/gpui-probe --rows 100000 --hz 10` and `target/release/rune-probe --rows 100000 --hz 10` (native executable suffix). On each target OS automate native file-manager drop of 24 fixtures, assert 24 added exactly once, sort descending, filter one Unicode title, Tab to preview, switch themes, clear filter and scroll Home→End under progress. Inject invalid path via `cargo test --locked drop_invalid` and require visible rejection with unchanged count. Headless injection complements, never substitutes for OS drop. Evidence `task-12-ui/` includes raw results, pinned manifests, source snapshots and screenshots; clean scratch afterward.
   Require native launches, correct count/filter/order/preview, legible text, keyboard navigation, named controls, both themes, no hangs or file mutations and successful rejection on every OS. Missing runner means inconclusive, not framework failure. Among passing candidates minimize worst-platform p95 frame interval over three identical 30-second scroll runs, then peak RSS, then GPUI on exact tie. If both fail, apply identical gates to `egui-probe` using eframe/egui. If no pass, block task 8 with recorded failures. Keep only decision report in project.
   Commit: Y | docs(gui): record native desktop framework comparison
+
+- [x] 13. Check native QA harness availability within authorized Linux scope
+  Recommended task executor category: quick
+  Closes: GAP-3 harness follow-up only, W2. References: task 12, owner Linux-only decision and task-12-verify.md. Do not rerun or requeue framework selection, acquire hosts or simulate other platforms.
+  Acceptance and QA: `uname -sm` and retained native run inventories must identify Linux x86_64; reject Windows/macOS coverage without actual native evidence. Record unavailable platforms and reproduce the limitation in `.omo/evidence/task-13-harness.md`. No production edits.
+  Commit: N | harness evidence only
 
 ## Final verification wave
 > Runs in parallel after ALL todos. ALL must APPROVE. Surface results and wait for the user's explicit okay before declaring complete.
