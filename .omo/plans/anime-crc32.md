@@ -24,7 +24,7 @@ Your next move: start execution separately when ready. Full execution detail fol
 > TL;DR (machine): XL, high risk; rencrc Rust library, CLI, TUI, GUI, native QA and gated GPU experiment.
 
 ## Scope
-**Separate recovery authorized 2026-12-21:** Linux x86-64 first. Preserve Windows/macOS compatibility; native checks there deferred, never inferred. This supersedes the original all-platform gating below. Retain original partial run in Git de38fed. A provisional desktop choice needs owner confirmation. GPU experiments depend only on CPU baseline, not UI; conditional production integration follows measurement. No push/PR.
+**Separate recovery authorized 2026-12-21:** Linux x86-64 first. Preserve Windows/macOS compatibility; native checks there deferred, never inferred. This supersedes the original all-platform gating below. Retain original partial run in Git de38fed. Owner delegated the choice: Rune + Rune Kit for production, GPUI comparison only. GPU experiments depend only on CPU baseline, not UI; conditional production integration follows measurement. No push/PR.
 ### Affected user and ideal state
 <!-- From the draft ledger: who this touches and how they use the result, then one IS row per property with its reason, then one GAP row per difference with its reason. Every todo below closes a GAP row; ## Success criteria proves every IS row. -->
 **Affected user:** Collectors checking episodes, remuxes and seasons locally or on mounted shares; operators automating collections; developers embedding file operations. Replace separate Python workflows with one consistent policy.
@@ -111,7 +111,7 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Acceptance and QA: `cargo test --test files selection` asserts Show.mkv, Show.en.ass, cover.jpg selected with warning and Extras/ ignored until recursion; `cargo test --test files races` injects destination creation and source swap before apply, unsupported primitive and case alias, verifies no clobber. Evidence `task-4-files.txt`.
   Commit: Y | feat(files): select regular inputs and refuse conflicting renames
 
-- [ ] 5. Share job scheduling, verification and preview/apply semantics
+- [x] 5. Share job scheduling, verification and preview/apply semantics
   Recommended task executor category: deep
   Closes: GAP-1–4 | W3 | References: tasks 1–4 and IS-1–4.
   Public `Job` holds operation, inputs, filters, recognition, output style, sources, optional selection and concurrency. `run(job, cancel, emit)` produces typed per-path results and summary plus immutable preview for writes. `apply(preview, cancel, emit)` consumes it once, revalidates source identity and destination safety, never silently recalculates a changed preview. Replacing requires explicit operation, display old/new. Sequential job queue per process; bounded file workers, initially one, user override 1–16, preserve input order in final results. Coalesce byte progress per worker, emit phase, path, index, bytes/total and terminal status. Cancel between chunks/files and before mutations, join workers, retain completed outcomes, no rollback. No display or subprocess in library.
@@ -137,6 +137,7 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Commit: Y | feat(tui): review queued releases from the keyboard
 
 - [ ] 8. Build the desktop GUI
+  Use Rune + Rune Kit revision c84f3504d67464814d8f3692144e5a0752a3530b, optional gui feature only. Reuse tested table, editable filter and inspector in .omo/evidence/recovery/previews/rune as design reference. Worker runs shared jobs; UI only maps controls, progress and results. No duplicate tag policy or filesystem checks. Escape control characters for display without changing raw paths. No dual UI layer. This Linux-first decision supersedes original comparison thresholds, not a claim of universal superiority.
   Recommended task executor category: visual-engineering
   Closes: GAP-3 | W4 | References: task 5, task 12 decision and task 6 vocabulary (design only). Use only the winner at its tested revision. For the two-candidate test select Remove, not Append (which skips tagged files).
   `rencrc-gui [PATH...]`: native file/folder pickers and drag/drop, same operation and option controls as TUI, queued jobs with cancellable progress, filterable results and accessible detail/preview table. Show candidate spans, separate source outcomes and conflict/skipped counts, explicit Apply with full job count independent of display filter. Keyboard navigation, text status beyond color, readable long Unicode names; close cancels and joins work. No browser or server.

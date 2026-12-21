@@ -1,6 +1,7 @@
 //! Streaming IEEE CRC32 calculation.
 
 pub mod files;
+pub mod jobs;
 pub mod sfv;
 pub mod tags;
 
@@ -10,13 +11,25 @@ use std::io::{self, Read};
 ///
 /// # Errors
 /// Retries interrupted reads and returns any other read error without a checksum.
-pub fn calculate(mut reader: impl Read) -> io::Result<u32> {
+pub fn calculate(reader: impl Read) -> io::Result<u32> {
+    stream(reader, &mut vec![0; 1024 * 1024], |_| Ok(()))
+}
+
+fn stream(
+    mut reader: impl Read,
+    buffer: &mut [u8],
+    mut progress: impl FnMut(u64) -> io::Result<()>,
+) -> io::Result<u32> {
     let mut hasher = crc32fast::Hasher::new();
-    let mut buffer = vec![0; 1024 * 1024];
+    let mut bytes = 0;
     loop {
-        match reader.read(&mut buffer) {
+        progress(bytes)?;
+        match reader.read(buffer) {
             Ok(0) => return Ok(hasher.finalize()),
-            Ok(n) => hasher.update(&buffer[..n]),
+            Ok(n) => {
+                hasher.update(&buffer[..n]);
+                bytes += n as u64;
+            }
             Err(error) if error.kind() == io::ErrorKind::Interrupted => continue,
             Err(error) => return Err(error),
         }

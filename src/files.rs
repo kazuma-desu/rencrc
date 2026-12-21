@@ -43,6 +43,15 @@ fn linked(meta: &Metadata) -> bool {
     meta.is_symlink()
 }
 
+// Components strips both trailing separators and a final `/.`.
+pub(crate) fn requires_directory(path: &Path) -> bool {
+    let raw = path.as_os_str().as_encoded_bytes();
+    raw.strip_suffix(b".")
+        .unwrap_or(raw)
+        .last()
+        .is_some_and(|b| std::path::is_separator(char::from(*b)))
+}
+
 fn inspect(path: &Path) -> io::Result<Option<(PathBuf, Metadata)>> {
     // Walk the original spelling: never erase a missing, linked or non-directory
     // ancestor by resolving `..` before inspecting the preceding component.
@@ -64,14 +73,7 @@ fn inspect(path: &Path) -> io::Result<Option<(PathBuf, Metadata)>> {
             return Ok(None);
         }
         if components.peek().is_none() {
-            // Components strips both trailing separators and a final `/.`.
-            let raw = path.as_os_str().as_encoded_bytes();
-            let tail = raw.strip_suffix(b".").unwrap_or(raw);
-            if meta.is_file()
-                && tail
-                    .last()
-                    .is_some_and(|b| std::path::is_separator(char::from(*b)))
-            {
+            if meta.is_file() && requires_directory(path) {
                 return Err(io::ErrorKind::NotADirectory.into());
             }
             // Short component lookups can succeed even when the full spelling fails.
@@ -101,36 +103,51 @@ fn absolute_input(path: &Path) -> io::Result<PathBuf> {
 
 /// Return native absolute paths. Explicit files bypass the directory filter.
 pub fn select(inputs: impl IntoIterator<Item = impl AsRef<Path>>, options: Options) -> Selection {
+    select_with_origin(inputs, options, |_, _| {})
+}
+
+pub(crate) fn select_with_origin(
+    inputs: impl IntoIterator<Item = impl AsRef<Path>>,
+    options: Options,
+    mut origin: impl FnMut(&Path, usize),
+) -> Selection {
     let mut result = Selection::default();
     let mut pending = Vec::new();
     let mut spellings = BTreeSet::new();
-    for input in inputs {
+    for (index, input) in inputs.into_iter().enumerate() {
         match absolute_input(input.as_ref()) {
             Ok(path) => {
                 if spellings.insert(path.as_os_str().to_owned()) {
-                    pending.push((path, true));
+                    pending.push((path, true, index));
                 }
             }
-            Err(e) => result.errors.push((input.as_ref().to_owned(), e)),
+            Err(e) => {
+                origin(input.as_ref(), index);
+                result.errors.push((input.as_ref().to_owned(), e));
+            }
         }
     }
+    // Visit roots in input order so the first traversal owns a shared directory.
+    pending.reverse();
     let mut dirs = BTreeSet::new();
     let mut subtitles = Vec::new();
-    while let Some((path, explicit)) = pending.pop() {
+    while let Some((path, explicit, index)) = pending.pop() {
         let (path, meta) = match inspect(&path) {
             Ok(Some(entry)) => entry,
             Ok(None) => continue,
             Err(e) => {
+                origin(&path, index);
                 result.errors.push((path, e));
                 continue;
             }
         };
         if meta.is_dir() && (explicit || options.recursive) && dirs.insert(path.clone()) {
+            origin(&path, index);
             match fs::read_dir(&path) {
                 Ok(entries) => {
                     for entry in entries {
                         match entry {
-                            Ok(entry) => pending.push((entry.path(), false)),
+                            Ok(entry) => pending.push((entry.path(), false, index)),
                             Err(e) => result.errors.push((path.clone(), e)),
                         }
                     }
@@ -142,6 +159,7 @@ pub fn select(inputs: impl IntoIterator<Item = impl AsRef<Path>>, options: Optio
                 subtitles.push(path.clone());
             }
             if explicit || !options.videos_only || matches_extension(&path, VIDEO) {
+                origin(&path, index);
                 result.files.push(path);
             }
         }
