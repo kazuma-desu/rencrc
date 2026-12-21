@@ -115,8 +115,12 @@ manifest is validated even for a subset. Create the output above or beside
 its inputs. Output uses relative slash paths and uppercase hex and excludes
 itself. SFV creation fails at preview if any name cannot round-trip (for
 example, newlines, literal backslashes, outer whitespace or a leading `;`).
-Final validation and hard-link publication
-can still fail after preview. Existing outputs are never replaced.
+Linux writes an unnamed file in the destination directory and links that
+open file into place only after syncing it. The filesystem must support
+`O_TMPFILE` and hard links, and `/proc/self/fd` must be available. Otherwise
+creation can fail after preview; there is no named-file fallback on Linux.
+Existing outputs are never replaced. Other platforms still use a named
+temporary file and are not qualified for concurrent directory changes.
 
 ## Review before writing
 

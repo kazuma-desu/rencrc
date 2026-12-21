@@ -204,6 +204,11 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
 - [x] 19. Rebuild and recheck the corrected Linux package
   Depends on 16–18. Repeat task 11 checks on corrected archive, native parity, signal regression and F1–F4 audits. Preserve previous receipts.
 
+- [x] 20. Publish only the SFV inode written by this job
+  HEAVY. Linux: stage unnamed in the output filesystem; publish from that open file without replacement. Fail closed on unsupported filesystems, never remove a re-bound path. Test substitution, conflict, cancellation before link and cancellation after publication. Preserve existing public APIs. Document limits.
+- [x] 21. Verify the ownership-safe Linux release and native replays
+  Repeat the offline package, prior regressions and 24-file native checks. Observe open descriptors instead of relying on obsolete stage filenames. Re-audit F1–F4 against this package.
+
 ## Final verification wave
 > Runs in parallel after ALL todos. ALL must APPROVE. Surface results and wait for the user's explicit okay before declaring complete.
 - [ ] F1. Plan compliance audit
