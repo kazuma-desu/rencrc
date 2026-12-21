@@ -1,0 +1,180 @@
+# /// script
+# requires-python = ">=3.11"
+# dependencies = []
+# ///
+# How to run: python3 tools/bench.py cpu --profile season --runs 5 --dir D
+"""Benchmark rencrc against sequential reads and the pinned XenCRC calculator."""
+
+import argparse
+import hashlib
+import json
+import os
+import platform
+import random
+import signal
+import subprocess
+import sys
+from dataclasses import asdict
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+BENCH = ROOT / "benches"
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(BENCH))
+
+from corpus import MIB, PROFILES, SEED, Corpus, fixtures
+from trials import CONFIGS, Config, Measurement, Trial, measure, qualify, summarize, trial
+
+PIN = "58d47c0a4999835ca32acf8ef77362f3d6474e29"
+SOURCE_SHA = "29862a24268997176f27a7774f4b31bbe726ead11b8efaae7a121b15e1aec42d"
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR", BENCH / "target")).resolve()
+RUNNER = TARGET / "release/rencrc-bench"
+
+
+def text(*args: str | Path) -> str:
+    return subprocess.check_output(args, text=True, timeout=30).strip()
+
+
+def digest(path: Path) -> str:
+    with path.open("rb") as stream:
+        return hashlib.file_digest(stream, "sha256").hexdigest()
+
+
+def legacy() -> tuple[str, Path]:
+    project = Path(os.environ["XENCRC_ROOT"]).resolve()
+    python = str(Path(os.environ["XENCRC_PYTHON"]).absolute())
+    source = project / "src/xencrc/core/crc32.py"
+    if text("git", "-C", project, "rev-parse", "HEAD") != PIN or digest(source) != SOURCE_SHA:
+        raise SystemExit("unexpected XenCRC revision or calculator")
+    check = (
+        "import sys, importlib.metadata as m; "
+        "print(m.version('pycrc32'), sys.prefix != sys.base_prefix)"
+    )
+    if text(python, "-IB", "-c", check) != "0.3.0 True":
+        raise SystemExit("requires isolated pycrc32 0.3.0")
+    return python, source
+
+
+def command(config: Config, directory: Path, xen: tuple[str, Path] | None) -> list[str]:
+    if config.engine == "rencrc":
+        return [str(RUNNER), str(directory), str(config.buffer), str(config.workers)]
+    if xen is None:
+        raise SystemExit("missing legacy environment")
+    python, source = xen
+    return [python, "-IB", str(BENCH / "reader.py"), str(directory),
+            str(source) if config.engine == "xencrc" else ""]
+
+
+def negative() -> int:
+    corpus = Corpus(Path("."), [], [("vector", 9, "CBF43926")], 9)
+    config = Config("rencrc")
+    bad = Measurement([("vector", 9, "00000000")], 0, 1, 1, 0, 0)
+    reason = qualify(corpus, config, bad, False)
+    sample = Trial(config, "warm", 9, bad, reason)
+    print(json.dumps(dict(summarize([sample], 1, 9), reason=reason)))
+    return int(not sample.valid)
+
+
+def cpu(corpus: Corpus, runs: int, out: Path, xen: tuple[str, Path]) -> dict:
+    groups: dict[str, list[Trial]] = {"cold": [], "warm": []}
+    with out.open("x") as log:
+        for index in range(runs):
+            order = list(CONFIGS)
+            random.Random(SEED + index).shuffle(order)
+            for config in order:
+                argv = command(config, corpus.directory, xen)
+                for cold in (True, False):
+                    sample = trial(corpus, config, argv, cold=cold)
+                    measurement = sample.measurement
+                    rate = (corpus.size * 1e9 / MIB / measurement.elapsed_ns
+                            if measurement and sample.valid else None)
+                    record = dict(asdict(sample), run=index + 1, argv=argv,
+                                  bytes=corpus.size, mib_s=rate)
+                    print(json.dumps(record), file=log, flush=True)
+                    if sample.reason == "result mismatch":
+                        raise SystemExit(f"result mismatch: {out}, run {index + 1}, {config}")
+                    groups[sample.condition].append(sample)
+            print(out.stem, index + 1, {k: sum(s.valid for s in v) for k, v in groups.items()},
+                  flush=True)
+    return {key: summarize(group, runs, corpus.size) for key, group in groups.items()}
+
+
+def save(path: Path, payload: dict) -> None:
+    with path.open("x") as output:
+        json.dump(payload, output, indent=2)
+        output.write("\n")
+
+
+def memory(corpus: Corpus) -> dict:
+    config = Config("rencrc")
+    argv = command(config, corpus.directory, None)
+    result = measure(argv, corpus.directory.parent)
+    if result.rows != corpus.reference:
+        raise SystemExit("memory measurement result mismatch")
+    return dict(asdict(result), argv=argv, config=asdict(config))
+
+
+def check_memory(report: dict) -> int:
+    control = report["control"]["peak_kib"]
+    sparse = report["sparse"]["peak_kib"]
+    print(f"peak KiB: control={control} sparse={sparse} growth={sparse - control}")
+    return int(max(control, sparse) > 65536 or sparse - control > 8192)
+
+
+def benchmark(args: argparse.Namespace) -> int:
+    directory = args.dir.absolute()
+    profile = args.profile
+    xen = legacy() if args.action == "cpu" else None
+    output = Path(os.environ.get("BENCH_OUT", "task-9-cpu")) / profile
+    output.mkdir(parents=True, exist_ok=False)
+    subprocess.run(["cargo", "build", "--release", "--locked", "--manifest-path",
+                    BENCH / "Cargo.toml"], check=True, timeout=600, cwd=ROOT)
+    meta = {
+        "args": sys.argv, "seed": SEED, "os": platform.platform(),
+        "python": sys.version, "cpu": text("lscpu"), "mount": text("findmnt", "-T", directory),
+        "drive": text("lsblk", "-o", "NAME,MODEL,SIZE,ROTA"), "rust": text("rustc", "-Vv"),
+        "cargo": text("cargo", "-V"), "commit": text("git", "-C", ROOT, "rev-parse", "HEAD"),
+        "runner_sha256": digest(RUNNER), "lock_sha256": digest(BENCH / "Cargo.lock"),
+        "xencrc": [PIN, SOURCE_SHA, text(xen[0], "-V"), "pycrc32 0.3.0"] if xen else None,
+    }
+    save(output / "settings.json", meta)
+    report = {}
+    for name, count, size in PROFILES[profile]:
+        with fixtures(directory, count, size) as corpus:
+            save(output / f"{name}.reference.json",
+                 {"allocated": corpus.allocated, "files": corpus.reference})
+            if xen:
+                report[name] = cpu(corpus, args.runs, output / f"{name}.jsonl", xen)
+            else:
+                report[name] = memory(corpus)
+    save(output / "report.json", report)
+    print("Finished profile", profile, output, flush=True)
+    return 0 if xen else check_memory(report)
+
+
+def interrupt(signum: int, frame: object) -> None:
+    raise KeyboardInterrupt
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    actions = parser.add_subparsers(dest="action", required=True)
+    actions.add_parser("self-test").add_argument("--inject", choices=["bad-crc"], required=True)
+    bench = actions.add_parser("cpu")
+    bench.add_argument("--profile", choices=["season", "edges"], required=True)
+    bench.add_argument("--runs", type=int, default=5)
+    bench.add_argument("--dir", type=Path, required=True)
+    rss = actions.add_parser("memory")
+    rss.add_argument("--dir", type=Path, required=True)
+    rss.set_defaults(profile="memory")
+    args = parser.parse_args()
+    if args.action == "self-test":
+        return negative()
+    if args.action == "cpu" and args.runs < 1:
+        parser.error("runs must be positive")
+    signal.signal(signal.SIGTERM, interrupt)
+    return benchmark(args)
+
+
+if __name__ == "__main__":
+    sys.exit(main())
