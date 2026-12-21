@@ -129,7 +129,7 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Commit `docs/result-v1.schema.json` with CLI. In the CLI test validate JSON and no ANSI for match 0, mismatch 1, 23 matches plus one missing 0 (strict 1), all missing 1, partial conflicts 1, unreadable then readable 2, and Ctrl-C on progress 130 with complete summary. Syntax errors may use stderr alone.
   Commit: Y | feat(cli): expose scriptable checks and explicit edits
 
-- [ ] 7. Build the keyboard-first TUI
+- [x] 7. Build the keyboard-first TUI
   Recommended task executor category: visual-engineering
   Closes: GAP-3 | W4 | References: task 5, task 6 operation/option vocabulary (design only).
   `rencrc-tui [PATH...]`: focusable queue, job form, results table, detail inspector and summary. `n` add paths, Tab cycles fields, arrows select, Space toggles, Enter starts read/preview, `/` filters, `a` applies visible reviewed job after confirmation showing total including filtered rows, `c` cancels, `?` help, `q` quit. Include all nine workflows, pattern, source, style, selection, worker and discovery controls. Escape returns without mutation. Show old/new names, warnings and source comparisons without clipping in details. Restore terminal on errors, cancel and quit. No blocking work on render thread.
