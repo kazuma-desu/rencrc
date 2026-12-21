@@ -211,13 +211,13 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
 
 ## Final verification wave
 > Runs in parallel after ALL todos. ALL must APPROVE. Surface results and wait for the user's explicit okay before declaring complete.
-- [ ] F1. Plan compliance audit
+- [x] F1. Plan compliance audit
   Compare each accepted rule and matrix edge against code and evidence; reject missing native platforms or skipped GPU prototype. Save `F1.md`.
-- [ ] F2. Code quality review
+- [x] F2. Code quality review
   `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, `cargo test --workspace --all-features --locked`, `cargo test --doc --locked`, equivalent checks in isolated experiment. Inspect OS boundaries and unsafe blocks. Save `F2.txt`.
-- [ ] F3. Real manual QA
+- [x] F3. Real manual QA
   Agent drives packaged CLI, PTY and desktop on fresh copies of the 24-file conflict batch; attest 22 changes and both sentinels intact. Check cancellation and cleanup. Save `F3/`.
-- [ ] F4. Ideal-state fidelity
+- [x] F4. Ideal-state fidelity
   Reconcile table below, recompute GPU verdict from raw trials and reject misleading success, missing native evidence or unresolved unsafe renames. Save `F4.md`.
 
 ## Commit strategy
