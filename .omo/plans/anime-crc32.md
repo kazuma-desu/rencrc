@@ -152,7 +152,7 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Run XenCRC from an out-of-tree environment with `PYTHONDONTWRITEBYTECODE=1`. Compare `git status --porcelain --ignored` before/after in both old repos. Use 5 GiB and 1,000 × 64 KiB for edges. Require Linux `fincore` zero resident bytes immediately before cold reads, full residency before warm; record actual reads. `python3 tools/bench.py memory --dir D` measures single-worker CPU release peak RSS for 1 MiB and sparse 8 GiB: ≤64 MiB and growth ≤8 MiB; stream oracle, never time sparse data as disk throughput. No speed thresholds in unit tests.
   Commit: Y | perf(bench): measure file workloads against storage and XenCRC
 
-- [ ] 10. Prototype GPU hashing and enforce the shipping decision
+- [x] 10. Prototype GPU hashing and enforce the shipping decision
   Recommended task executor category: ultrabrain
   Closes: GAP-4 | W5 | References: task 9, IS-4, https://zlib.net/manual.html (crc32_combine), https://docs.rs/wgpu/.
   Separate experimental Rust crate with wgpu compute, start on real Radeon 8060S via Vulkan. Process bounded chunks as independent ordered blocks, compute reflected IEEE CRCs with exact byte counts including tail, combine finalized values in file order using length-aware CRC concatenation, never plain XOR. Check empty, unaligned, random split and >4 GiB cases against CPU. Include adapter setup, staging, synchronization, readback, combination and result reporting. Reject software adapters. Reuse task 9 runner; five paired full-season trials alternating order with equivalent cache preparation per pair, warm and verified storage-backed separately. Record device/driver and all paired results. Never generalize a warm win to disk.
