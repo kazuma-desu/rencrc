@@ -160,7 +160,7 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Acceptance and QA: `python3 tools/bench.py paired --profile season --runs 5 --dir D` captures real adapter samples and verdict; `python3 tools/bench.py self-test --inject device-loss` checks no partial results, `python3 tools/bench.py self-test --inject threshold` checks 80/100 passes, 81/100 fails and mismatched CRC always disqualifies. Evidence `task-10-gpu/` raw JSON, parity and decision.
   Commit: Y | perf(gpu): qualify acceleration against measured CPU jobs
 
-- [ ] 11. Package and prove native parity offline
+- [x] 11. Package and prove native parity offline
   Recommended task executor category: unspecified-high
   Closes: GAP-1–4 | W6 | References: tasks 1–10, IS-1–4.
   Add README with Rust import example, CLI/JSON schema, conventions, CLI migration notes, limitations, benchmark evidence, supported targets and offline use. Include dependency notices; leave licensing and name clearance to owner before any public release. No publication. Build local release archives (Linux tar.gz, Windows zip, macOS zip with GUI app bundle plus command binaries), SHA-256 checksums, unsigned local test artifacts clearly labeled. Keep optional GPU packaging separate per task 10. Provide `tools/package.py` and native CI matrix definition; no push, service activation or signing credentials. Use authorized native machines only; if unavailable record outstanding evidence, never claim cross-build as native proof.

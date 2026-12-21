@@ -1,0 +1,57 @@
+name: Unsigned native package checks
+on: workflow_dispatch
+permissions:
+  contents: read
+
+jobs:
+  native:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-2025, macos-15]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    env:
+      CARGO_BUILD_JOBS: "4"
+      CARGO_TARGET_DIR: ${{ github.workspace }}/target
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: cargo fetch --locked
+      - run: cargo test --workspace --all-features --locked --offline
+      - run: python tools/package.py --local
+      - name: Verify and run extracted package
+        shell: python {0}
+        run: |
+          import hashlib, json, os, subprocess, sys, tempfile
+          from pathlib import Path
+
+          sidecar, = Path("target").glob("package-*/unsigned/*.sha256")
+          archive = sidecar.with_suffix("")
+          with archive.open("rb") as stream:
+              digest = hashlib.file_digest(stream, "sha256").hexdigest()
+          if sidecar.read_text() != f"{digest}  {archive.name}\n":
+              sys.exit("Archive checksum mismatch")
+          with tempfile.TemporaryDirectory(prefix="native package ") as tmp:
+              subprocess.run(["tar", "-xf", archive, "-C", tmp], check=True)
+              root, = Path(tmp).iterdir()
+              if (root / "README.md").read_bytes() != Path("README.md").read_bytes():
+                  sys.exit("README mismatch")
+              binary = root / "rencrc.app/Contents/MacOS" if sys.platform == "darwin" else root
+              suffix = ".exe" if os.name == "nt" else ""
+              for name in ("rencrc", "rencrc-gui", "rencrc-tui"):
+                  if not os.access(binary / (name + suffix), os.X_OK):
+                      sys.exit(f"Missing executable: {name}")
+              vector = Path(tmp) / "--apply [x].mkv"
+              vector.write_bytes(b"123456789")
+              data = subprocess.check_output(
+                  [binary / ("rencrc" + suffix), "calculate", "--json", "--", vector.name],
+                  cwd=tmp, timeout=15,
+              )
+              row, = json.loads(data)["results"]
+              if row["calculated"] != "CBF43926" or row["status"] != "calculated":
+                  sys.exit("Wrong packaged CRC")
