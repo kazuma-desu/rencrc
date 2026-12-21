@@ -1,0 +1,129 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "rencrc CLI result v1",
+  "description": "One stdout object per --json job. Syntax errors use stderr and may have no result object. Progress and error details go to stderr. CRCs are uppercase eight-digit hexadecimal strings.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["version", "operation", "mode", "results", "summary", "exit_code"],
+  "properties": {
+    "version": { "const": 1 },
+    "operation": {
+      "enum": ["calculate", "extract", "verify", "append", "remove", "replace", "reformat", "sfv_create", "sfv_verify"]
+    },
+    "mode": { "enum": ["read", "preview", "apply"] },
+    "results": { "type": "array", "items": { "$ref": "#/$defs/result" } },
+    "summary": {
+      "description": "Counts of statuses present in results; omitted statuses have count zero.",
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/status" },
+      "additionalProperties": { "type": "integer", "minimum": 1 }
+    },
+    "exit_code": {
+      "description": "Process exit status: 130 cancelled, 2 invalid request or I/O, 1 check/selection/edit failure, 0 success, in descending priority.",
+      "enum": [0, 1, 2, 130]
+    }
+  },
+  "$defs": {
+    "status": {
+      "enum": [
+        "calculated", "extracted", "matched", "skipped", "planned", "applied",
+        "mismatch", "ambiguous", "missing_tag", "missing_reference", "source_conflict",
+        "destination_conflict", "stale", "invalid", "io_error", "cancelled"
+      ]
+    },
+    "native_path": {
+      "description": "Lossless native units for the entire path, or null if the corresponding path string is lossless or absent.",
+      "oneOf": [
+        { "type": "null" },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["encoding", "units"],
+          "properties": {
+            "encoding": { "const": "unix_bytes" },
+            "units": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 255 } }
+          }
+        },
+        {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["encoding", "units"],
+          "properties": {
+            "encoding": { "const": "windows_utf16" },
+            "units": { "type": "array", "items": { "type": "integer", "minimum": 0, "maximum": 65535 } }
+          }
+        }
+      ]
+    },
+    "warning": {
+      "description": "Companion file; not an additional edit.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "path_native"],
+      "properties": {
+        "path": { "type": "string" },
+        "path_native": { "$ref": "#/$defs/native_path" }
+      }
+    },
+    "nullable_crc": { "type": ["null", "string"], "pattern": "^[0-9A-F]{8}$" },
+    "span": {
+      "description": "Half-open byte offsets in the original basename, with an exclusive end.",
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end"],
+      "properties": {
+        "start": { "type": "integer", "minimum": 0 },
+        "end": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "candidate": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["span", "digits", "value"],
+      "properties": {
+        "span": { "$ref": "#/$defs/span" },
+        "digits": { "$ref": "#/$defs/span" },
+        "value": { "type": "string", "pattern": "^[0-9A-F]{8}$" }
+      }
+    },
+    "comparison": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["source", "candidate", "expected", "outcome"],
+      "properties": {
+        "source": { "enum": ["filename", "literal", "manifest"] },
+        "candidate": {
+          "description": "One-based filename candidate/slot; null for non-filename sources.",
+          "type": ["null", "integer"],
+          "minimum": 1
+        },
+        "expected": { "$ref": "#/$defs/nullable_crc" },
+        "outcome": { "enum": ["match", "mismatch", "missing"] }
+      }
+    },
+    "result": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "path", "path_native", "status", "candidates", "calculated", "comparisons",
+        "destination", "destination_native", "warnings", "error_code"
+      ],
+      "properties": {
+        "path": { "type": "string" },
+        "path_native": { "$ref": "#/$defs/native_path" },
+        "status": { "$ref": "#/$defs/status" },
+        "candidates": { "type": "array", "items": { "$ref": "#/$defs/candidate" } },
+        "calculated": { "$ref": "#/$defs/nullable_crc" },
+        "comparisons": { "type": "array", "items": { "$ref": "#/$defs/comparison" } },
+        "destination": { "type": ["null", "string"] },
+        "destination_native": { "$ref": "#/$defs/native_path" },
+        "warnings": { "type": "array", "items": { "$ref": "#/$defs/warning" } },
+        "error_code": {
+          "description": "Stable machine code for a failed result; null for non-failures, including benign skips.",
+          "enum": [null, "mismatch", "ambiguous", "missing_tag", "missing_reference", "source_conflict",
+                   "destination_conflict", "stale", "invalid", "io_error", "cancelled"]
+        }
+      }
+    }
+  }
+}

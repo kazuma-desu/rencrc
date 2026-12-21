@@ -120,7 +120,7 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Each successful edit returns exact old/new paths for the caller's rename record, not persistent history or an undo command. Stale inputs are nonwrites and failures (exit 1). Shared queue means common code, not a daemon. CLI `--apply` plans and applies in one invocation; an earlier preview is not persisted. Interactive previews are invalidated on option changes. No lossy case-only workaround; mark conflict if same-entry change cannot be performed safely.
   Commit: Y | feat(jobs): unify comparisons and cancellable rename previews
 
-- [ ] 6. Deliver a scriptable noninteractive CLI
+- [x] 6. Deliver a scriptable noninteractive CLI
   Recommended task executor category: unspecified-low
   Closes: GAP-1, GAP-2 | W4 | References: task 5 outcome rules; IS-2.
   `rencrc calculate|extract|verify|append|remove|replace|reformat PATH...`, `rencrc sfv create OUTPUT PATH...`, `rencrc sfv verify MANIFEST`. Flags `-r/--recursive`, `--video-only`, `--jobs N`, `--extended` or `--pattern REGEX`, `--select N`, `--format brackets|parentheses|braces`, `--lowercase`, `--filename`, `--sfv PATH`, `--expected HEX`, `--require-tag`, `--apply`, `--json`. Explicit verification sources additive; disallow unrelated flags, require one path for literal or selection. Preview by default, never prompt. Ctrl-C cancels. Exit 0 success including benign skips except empty verification; 1 mismatch, ambiguous, source/destination conflict, strict missing, empty selection or zero comparisons; 2 invalid request or I/O error; 130 cancelled. Highest applicable priority 130 > 2 > 1 > 0.
@@ -167,7 +167,7 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Acceptance and QA: on each OS `cargo test --workspace --all-features --locked`, `python3 tools/package.py --local`, unpack into clean path containing spaces, disconnect application network access, run packaged task 6–8 scenarios. `cargo test --all-features --test parity` compares all nine workflows including SFV create/verify, custom selection and conflicting-source fixtures across shared models. Drive each actual UI through each workflow too, compare resulting snapshots, test missing sibling launcher returns nonzero and original bytes intact. Evidence `task-11-native/` per OS, screenshots, inventories and archive digests.
   Commit: Y | build(release): validate offline native packages across platforms
 
-- [ ] 12. Compare GPUI and Rune before committing to a desktop framework
+- [x] 12. Compare GPUI and Rune before committing to a desktop framework
   Owner requests BOTH runnable Linux comparisons before selection. Supply fresh native captures, identical realistic inputs, shared existing library, idiomatic framework widgets and minimal dependencies. Keep preview crates out of production dependency graph. No cross-platform ranking.
   Recommended task executor category: visual-engineering
   Closes: GAP-3 | W2, before 8 | References: task 1 fixtures, https://www.gpui.rs/, https://github.com/anomalyco/rune and their upstream examples at tested revisions.
