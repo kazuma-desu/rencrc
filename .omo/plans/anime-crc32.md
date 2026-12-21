@@ -136,7 +136,7 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Acceptance and QA: `cargo test --features tui --test tui` covers resize, Unicode and all form mappings. Build `cargo build --release --features tui --bin rencrc-tui`; drive real PTY with xterm.js at 100×30 and 60×18: `target/release/rencrc-tui D`, choose Append, Enter, inspect unchanged disk, `a`, confirm Yes, `q`, assert vector tag and restored terminal. Repeat with occupied target and cancel a queued job: conflict visible, sentinel unchanged and no pending edit. Evidence `task-7-tui/` screenshots, transcript, receipts.
   Commit: Y | feat(tui): review queued releases from the keyboard
 
-- [ ] 8. Build the desktop GUI
+- [x] 8. Build the desktop GUI
   Use Rune + Rune Kit revision c84f3504d67464814d8f3692144e5a0752a3530b, optional gui feature only. Reuse tested table, editable filter and inspector in .omo/evidence/recovery/previews/rune as design reference. Worker runs shared jobs; UI only maps controls, progress and results. No duplicate tag policy or filesystem checks. Escape control characters for display without changing raw paths. No dual UI layer. This Linux-first decision supersedes original comparison thresholds, not a claim of universal superiority.
   Recommended task executor category: visual-engineering
   Closes: GAP-3 | W4 | References: task 5, task 12 decision and task 6 vocabulary (design only). Use only the winner at its tested revision. For the two-candidate test select Remove, not Append (which skips tagged files).
