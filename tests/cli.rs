@@ -254,6 +254,42 @@ fn discovery_patterns_and_manifest_use_shared_file_policy() -> io::Result<()> {
 }
 
 #[test]
+fn verify_sfv_discovery_flags_require_paths() -> io::Result<()> {
+    let dir = tempfile::tempdir()?;
+    let root = dir.path();
+    fs::create_dir(root.join("Extras"))?;
+    fs::write(root.join("notes.txt"), b"123456789")?;
+    fs::write(root.join("Extras/show.mkv"), b"abc")?;
+    fs::write(
+        root.join("list.sfv"),
+        "notes.txt CBF43926\nExtras/show.mkv 352441C2\n",
+    )?;
+
+    for flag in ["--recursive", "-r", "--video-only"] {
+        let out = command(root)
+            .args(["verify", "--sfv", "list.sfv", flag, "--json"])
+            .output()?;
+        assert_eq!(out.status.code(), Some(2), "{flag}");
+        assert!(out.stdout.is_empty(), "{flag}");
+        assert!(
+            String::from_utf8_lossy(&out.stderr).contains("Usage:"),
+            "{flag}"
+        );
+    }
+
+    for (path, expected) in [("notes.txt", "notes.txt"), (".", "Extras/show.mkv")] {
+        let result = json_job(
+            root,
+            &["verify", "--sfv", "list.sfv", path, "-r", "--video-only"],
+            0,
+        );
+        assert_eq!(result["summary"], json!({"matched": 1}));
+        assert_eq!(result["results"][0]["path"], json!(root.join(expected)));
+    }
+    dir.close()
+}
+
+#[test]
 fn mixed_results_keep_rows_and_exit_priorities() -> io::Result<()> {
     let dir = tempfile::tempdir()?;
     let root = dir.path();

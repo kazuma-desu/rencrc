@@ -477,6 +477,10 @@ impl Work<'_> {
                         return Ok(None);
                     }
                 };
+                if let Err(e) = sfv::validate_name(Path::new(&relative)) {
+                    row.fail(Invalid, e);
+                    return Ok(None);
+                }
                 return Ok(Some(Pending::Entry(relative, crc, meta)));
             }
             Append => Edit::Append(crc),
@@ -536,7 +540,10 @@ fn output_path(path: &Path) -> io::Result<PathBuf> {
     // Making the path absolute can shorten a spelling the OS rejects.
     require_absent(path)?;
     let absolute = std::path::absolute(path)?;
-    let name = absolute.file_name().ok_or(io::ErrorKind::InvalidInput)?;
+    let name = absolute
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or(io::ErrorKind::InvalidInput)?;
     let parent = absolute
         .parent()
         .ok_or(io::ErrorKind::InvalidInput)?
@@ -568,8 +575,10 @@ pub fn run(
         return reject(PathBuf::new(), Invalid, "invalid job options".into());
     }
     let mut references = HashMap::new();
+    let cancelled = || cancel.load(Ordering::SeqCst);
     if let Some(path) = &job.manifest {
-        let entries = match sfv::read_sfv(path) {
+        let entries = match sfv::read_until_cancelled(path, cancelled) {
+            Ok(_) if cancelled() => return reject(path.clone(), Cancelled, "cancelled".into()),
             Ok(entries) => entries,
             Err(e) => {
                 return reject(
@@ -585,6 +594,9 @@ pub fn run(
         };
         let implicit = job.inputs.is_empty();
         for entry in entries {
+            if cancelled() {
+                return reject(path.clone(), Cancelled, "cancelled".into());
+            }
             if implicit {
                 job.inputs.push(entry.path.clone());
             }
@@ -616,11 +628,15 @@ pub fn run(
         None
     };
     let mut ranks = HashMap::new();
-    let selection = files::select_with_origin(&job.inputs, job.filters, |path, index| {
-        if job.inputs.len() > 1 {
-            ranks.entry(path.as_os_str().to_owned()).or_insert(index);
-        }
-    });
+    let selection =
+        files::select_with_origin(&job.inputs, job.filters, cancelled, |path, index| {
+            if job.inputs.len() > 1 {
+                ranks.entry(path.as_os_str().to_owned()).or_insert(index);
+            }
+        });
+    if cancelled() {
+        return Report::finish(Vec::new(), cancel, verify);
+    }
     if single && selection.files.len() > 1 {
         return reject(
             job.inputs[0].clone(),
@@ -771,8 +787,10 @@ pub fn apply(preview: Preview, cancel: &AtomicBool, mut emit: impl FnMut(Event<'
             } else if results.iter().any(|r| r.status != Planned) {
                 (Skipped, None)
             } else {
-                match sfv::write_sfv(&path, entries.into_iter().map(|(name, crc, _)| (name, crc))) {
-                    Ok(()) => (Applied, None),
+                let rows = entries.into_iter().map(|(name, crc, _)| (name, crc));
+                match sfv::write_until(&path, rows, || cancel.load(Ordering::SeqCst)) {
+                    Ok(sfv::Publication::Published) => (Applied, None),
+                    Ok(sfv::Publication::Cancelled) => (Cancelled, None),
                     Err(e) => (
                         match e {
                             SfvError::Exists(_) => DestinationConflict,

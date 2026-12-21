@@ -100,16 +100,22 @@ or `--require-tag` to also fail on absence. Use recognition options only
 when checking filenames. An optional missing tag alone skips; other requested
 checks still count. Missing manifest references fail. Different expected
 values fail even if one matches. A file is hashed at most once per check.
+With `verify --sfv`, `--recursive` (`-r`) and `--video-only` require at least
+one input path in addition to the manifest.
 
-**SFV.** Use a regular UTF-8 manifest, optional input BOM, LF or CRLF, blank
-lines and `;` comments. The last whitespace-separated field is the checksum;
+**SFV.** Use a regular UTF-8 manifest with an optional BOM and LF or CRLF.
+Each physical line is limited to 65,536 bytes, including the BOM and line
+terminator if present. Indented `;` comments and blank lines are allowed,
+but leading whitespace on data lines is an error.
+The last whitespace-separated field is the checksum;
 embedded spaces are fine. Paths resolve under the manifest directory, not
 the working directory. Input accepts slash or backslash. Avoid absolute or
 drive paths, `..`, escaping links, duplicates and missing files: the entire
 manifest is validated even for a subset. Create the output above or beside
-its inputs. Output uses relative slash paths and uppercase hex, excludes
-itself and requires names that round-trip (no newlines, literal backslashes,
-outer whitespace or leading `;`). Final validation and hard-link publication
+its inputs. Output uses relative slash paths and uppercase hex and excludes
+itself. SFV creation fails at preview if any name cannot round-trip (for
+example, newlines, literal backslashes, outer whitespace or a leading `;`).
+Final validation and hard-link publication
 can still fail after preview. Existing outputs are never replaced.
 
 ## Review before writing
@@ -124,8 +130,11 @@ can still change the source or an ancestor after the final check.
 
 Batches aren't atomic. Valid rows can apply despite failures elsewhere.
 Ctrl+C requests CLI cancellation between chunks/files and before edits, not
-instant interruption of blocked I/O. Completed edits remain. Keep the old
-and new paths from the results; there's no undo log.
+instant interruption of blocked I/O. SFV creation checks for cancellation
+during staging and immediately before publication. If detected then, no
+manifest is published. Cancellation never rolls back a published manifest
+or completed renames. Keep the old and new paths from the results; there's
+no undo log.
 
 ### Interactive review
 

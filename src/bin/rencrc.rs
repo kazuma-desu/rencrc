@@ -287,6 +287,9 @@ fn execute(action: Action) -> io::Result<u8> {
             expected,
             require_tag,
         } => {
+            if sfv.is_some() && scan.paths.is_empty() && (scan.recursive || scan.video_only) {
+                usage("--recursive (-r) and --video-only require a PATH");
+            }
             if !(filename || require_tag || (sfv.is_none() && expected.is_none()))
                 && (tags.select.is_some()
                     || tags.recognition.extended

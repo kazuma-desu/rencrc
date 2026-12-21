@@ -103,18 +103,22 @@ fn absolute_input(path: &Path) -> io::Result<PathBuf> {
 
 /// Return native absolute paths. Explicit files bypass the directory filter.
 pub fn select(inputs: impl IntoIterator<Item = impl AsRef<Path>>, options: Options) -> Selection {
-    select_with_origin(inputs, options, |_, _| {})
+    select_with_origin(inputs, options, || false, |_, _| {})
 }
 
 pub(crate) fn select_with_origin(
     inputs: impl IntoIterator<Item = impl AsRef<Path>>,
     options: Options,
+    cancelled: impl Fn() -> bool,
     mut origin: impl FnMut(&Path, usize),
 ) -> Selection {
     let mut result = Selection::default();
     let mut pending = Vec::new();
     let mut spellings = BTreeSet::new();
     for (index, input) in inputs.into_iter().enumerate() {
+        if cancelled() {
+            return result;
+        }
         match absolute_input(input.as_ref()) {
             Ok(path) => {
                 if spellings.insert(path.as_os_str().to_owned()) {
@@ -132,6 +136,9 @@ pub(crate) fn select_with_origin(
     let mut dirs = BTreeSet::new();
     let mut subtitles = Vec::new();
     while let Some((path, explicit, index)) = pending.pop() {
+        if cancelled() {
+            return result;
+        }
         let (path, meta) = match inspect(&path) {
             Ok(Some(entry)) => entry,
             Ok(None) => continue,
@@ -146,6 +153,9 @@ pub(crate) fn select_with_origin(
             match fs::read_dir(&path) {
                 Ok(entries) => {
                     for entry in entries {
+                        if cancelled() {
+                            return result;
+                        }
                         match entry {
                             Ok(entry) => pending.push((entry.path(), false, index)),
                             Err(e) => result.errors.push((path.clone(), e)),
@@ -167,7 +177,13 @@ pub(crate) fn select_with_origin(
     result.files.sort();
     result.files.dedup();
     let mut videos = BTreeMap::<_, Vec<_>>::new();
-    for video in result.files.iter().filter(|p| matches_extension(p, VIDEO)) {
+    for video in &result.files {
+        if cancelled() {
+            return result;
+        }
+        if !matches_extension(video, VIDEO) {
+            continue;
+        }
         videos
             .entry(video.with_extension(""))
             .or_default()
@@ -178,6 +194,9 @@ pub(crate) fn select_with_origin(
         {
             let mut scan = || -> io::Result<()> {
                 for entry in fs::read_dir(parent)? {
+                    if cancelled() {
+                        return Ok(());
+                    }
                     let path = entry?.path();
                     if matches_extension(&path, SUBTITLE)
                         && inspect(&path)?.is_some_and(|(_, m)| m.is_file())
@@ -193,6 +212,9 @@ pub(crate) fn select_with_origin(
         }
     }
     for sub in subtitles {
+        if cancelled() {
+            return result;
+        }
         let stem = sub.with_extension("");
         let language = stem.extension().and_then(|s| s.to_str()).is_some_and(|s| {
             let mut parts = s.split('-');

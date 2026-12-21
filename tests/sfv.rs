@@ -48,6 +48,36 @@ fn formats() {
 }
 
 #[test]
+fn oversized_comment_is_a_line_error_even_without_newline() {
+    let dir = tempdir().unwrap();
+    let path = dir.path().join("list.sfv");
+    let limit = 65_536;
+    fs::write(&path, format!(";{}\n", "x".repeat(limit - 2))).unwrap();
+    assert!(read_sfv(&path).unwrap().is_empty());
+    for suffix in ["", "\n"] {
+        fs::write(&path, format!("\n;{}{suffix}", "x".repeat(limit))).unwrap();
+        assert!(matches!(
+            read_sfv(&path),
+            Err(SfvError::Line { line: 2, .. })
+        ));
+    }
+}
+
+#[test]
+fn indented_data_must_not_select_a_different_file() {
+    let dir = tempdir().unwrap();
+    write_media(dir.path(), "a b");
+    let path = dir.path().join("list.sfv");
+    for indent in [" ", "\t", "\u{a0}"] {
+        fs::write(&path, format!(" \t\n ; comment\n{indent}a b CBF43926\n")).unwrap();
+        assert!(matches!(
+            read_sfv(&path),
+            Err(SfvError::Line { line: 3, .. })
+        ));
+    }
+}
+
+#[test]
 fn write_sorted() {
     let dir = tempdir().unwrap();
     let manifest = dir.path().join("out.sfv");

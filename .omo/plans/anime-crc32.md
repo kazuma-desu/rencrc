@@ -195,6 +195,15 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Acceptance and QA: `cargo test --locked --test sfv` and external consumer writing a.sfv with here pointing to dot. Both a.sfv and here/a.sfv must be omitted, other/a.sfv retained. Retest collisions and escaping links. Evidence `.omo/evidence/task-15/`.
   Commit: Y | fix(sfv): exclude output through directory aliases
 
+- [x] 16. Make SFV jobs cancellable through publication and validate representability before preview
+  HEAVY. Preserve public API and no-clobber. Honor cancellation during staging and immediately before publication, remove owned stage, no applied rows on abort. Retain completed writes. Check cancellation during discovery and manifest parsing; bound untrusted records. Reject leading whitespace on data records with a line diagnostic, preserve indented comments and embedded spaces. Test deterministic pre-link cancellation and real signal during staging, oversized input, ambiguous names, invalid preview and late destination.
+- [x] 17. Reject manifest-only discovery flags in the CLI
+  Reject --recursive/-r and --video-only with verify --sfv and no PATH, usage exit 2; retain path-based discovery and explicit bypass. Test all forms.
+- [x] 18. Record the Linux Rune decision in docs/gui-decision.md
+  Document the pin, measured comparison, delegated selection and non-Linux limitations without adding probe sources.
+- [x] 19. Rebuild and recheck the corrected Linux package
+  Depends on 16–18. Repeat task 11 checks on corrected archive, native parity, signal regression and F1–F4 audits. Preserve previous receipts.
+
 ## Final verification wave
 > Runs in parallel after ALL todos. ALL must APPROVE. Surface results and wait for the user's explicit okay before declaring complete.
 - [ ] F1. Plan compliance audit

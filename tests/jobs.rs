@@ -126,6 +126,48 @@ fn season_sfv_preview_apply_and_verify_without_paths() -> io::Result<()> {
 }
 
 #[test]
+fn sfv_preview_refuses_unrepresentable_names_without_a_token() -> io::Result<()> {
+    let dir = fixture()?;
+    let output = dir.path().join("list.sfv");
+    let valid = dir.path().join("a b");
+    fs::write(&valid, [])?;
+    for name in [
+        ";bad",
+        "\u{feff}bad",
+        " bad",
+        #[cfg(unix)]
+        "bad\nname",
+        #[cfg(unix)]
+        "bad ",
+    ] {
+        let bad = dir.path().join(name);
+        fs::write(&bad, [])?;
+        let report = check(Job::new(
+            CreateSfv(output.clone()),
+            vec![valid.clone(), bad],
+        ));
+        assert_eq!((report.exit_code, report.results[1].status), (2, Invalid));
+        assert_eq!(report.results[0].status, Skipped);
+        assert!(report.preview.is_none());
+        assert!(!output.try_exists()?);
+    }
+    dir.close()
+}
+
+#[test]
+fn cancelled_manifest_job_stops_before_malformed_data() -> io::Result<()> {
+    let dir = fixture()?;
+    let path = dir.path().join("bad.sfv");
+    fs::write(&path, "invalid")?;
+    let mut job = Job::new(Verify, vec![]);
+    job.manifest = Some(path);
+    let report = run(job, &AtomicBool::new(true), |_| {});
+    assert_eq!(report.exit_code, 130);
+    assert_eq!(report.results[0].status, Cancelled);
+    dir.close()
+}
+
+#[test]
 fn adverse_sfv_rejects_directory_only_output_spellings() -> io::Result<()> {
     let dir = fixture()?;
     let media = dir.path().join("a.mkv");
@@ -379,6 +421,30 @@ fn adverse_partial_season_and_cancellation() -> io::Result<()> {
     assert!(report.preview.is_none());
     assert!(progress.len() <= 6 && progress.last().is_some_and(|n| *n < 12 << 20));
     assert_eq!(fs::metadata(big)?.len(), 12 << 20);
+    dir.close()
+}
+
+#[test]
+fn sfv_cancellation_before_validation_and_after_publication() -> io::Result<()> {
+    let dir = fixture()?;
+    let paths = ["a", "b"].map(|name| dir.path().join(name));
+    for path in &paths {
+        fs::write(path, [])?;
+    }
+    let output = dir.path().join("out.sfv");
+    for (phase, expected) in [(Phase::Apply, Cancelled), (Phase::Done, Applied)] {
+        let plan = check(Job::new(CreateSfv(output.clone()), paths.to_vec()));
+        let flag = AtomicBool::new(false);
+        let report = apply(plan.preview.unwrap(), &flag, |event| {
+            if event.phase == phase && event.index == 0 {
+                flag.store(true, Ordering::SeqCst);
+            }
+        });
+        assert_eq!(report.exit_code, 130);
+        assert_eq!(report.summary[&expected], 2);
+        assert_eq!(output.try_exists()?, expected == Applied);
+    }
+    assert_eq!(fs::read(output)?, b"a 00000000\nb 00000000\n");
     dir.close()
 }
 
