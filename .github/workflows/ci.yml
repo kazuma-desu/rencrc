@@ -115,7 +115,11 @@ jobs:
         with:
           version: 2026.10.25
           install_args: rust cargo-deny
-      - run: cargo deny --all-features check
+      - name: Check all three workspaces
+        run: |
+          cargo deny --config deny.toml --all-features check
+          cargo deny --config deny.toml --manifest-path benches/Cargo.toml --all-features check
+          cargo deny --config deny.toml --manifest-path experiments/gpu/Cargo.toml --all-features check
 
   actionlint:
     name: Actionlint
