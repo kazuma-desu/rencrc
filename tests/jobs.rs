@@ -3,8 +3,13 @@ use rencrc::tags::{Case, Format};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{fs, io, path::Path};
 
+// Same root policy as tests/files.rs: canonical Windows paths are verbatim.
 fn fixture() -> io::Result<tempfile::TempDir> {
-    tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)
+    if cfg!(windows) {
+        tempfile::tempdir()
+    } else {
+        tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)
+    }
 }
 
 fn check(job: Job<'_>) -> Report {

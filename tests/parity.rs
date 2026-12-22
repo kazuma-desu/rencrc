@@ -135,7 +135,13 @@ fn exercise(action: Action, malformed: bool) {
         after.insert(name.into(), bytes);
     }
     let fresh = || {
-        let dir = tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap()).unwrap();
+        // Same root policy as tests/files.rs: canonical Windows paths are verbatim.
+        let dir = if cfg!(windows) {
+            tempfile::tempdir()
+        } else {
+            tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap())
+        }
+        .unwrap();
         for (name, bytes) in &before {
             fs::write(dir.path().join(name), bytes).unwrap();
         }

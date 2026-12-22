@@ -2,8 +2,14 @@ use rencrc::files::{Options, Snapshot, preview, select};
 use std::{fs, io, path::Path};
 
 fn fixture() -> io::Result<tempfile::TempDir> {
-    // macOS temporary roots may start with the /var symlink.
-    tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)
+    // macOS temporary roots may start with the /var symlink. Canonical Windows
+    // paths are verbatim, and joining onto them normalizes away the spellings
+    // these tests pass, so Windows keeps the native temporary root.
+    if cfg!(windows) {
+        tempfile::tempdir()
+    } else {
+        tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)
+    }
 }
 
 #[test]
