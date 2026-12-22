@@ -1,0 +1,17 @@
+[workspace]
+
+[package]
+name = "rencrc-gpu"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+crc32fast = "1.5.6"
+pollster = "0.4"
+rencrc = { path = "../.." }
+serde_json = "1"
+wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "wgsl"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -136,7 +136,7 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Acceptance and QA: `cargo test --features tui --test tui` covers resize, Unicode and all form mappings. Build `cargo build --release --features tui --bin rencrc-tui`; drive real PTY with xterm.js at 100×30 and 60×18: `target/release/rencrc-tui D`, choose Append, Enter, inspect unchanged disk, `a`, confirm Yes, `q`, assert vector tag and restored terminal. Repeat with occupied target and cancel a queued job: conflict visible, sentinel unchanged and no pending edit. Evidence `task-7-tui/` screenshots, transcript, receipts.
   Commit: Y | feat(tui): review queued releases from the keyboard
 
-- [ ] 8. Build the desktop GUI
+- [x] 8. Build the desktop GUI
   Use Rune + Rune Kit revision c84f3504d67464814d8f3692144e5a0752a3530b, optional gui feature only. Reuse tested table, editable filter and inspector in .omo/evidence/recovery/previews/rune as design reference. Worker runs shared jobs; UI only maps controls, progress and results. No duplicate tag policy or filesystem checks. Escape control characters for display without changing raw paths. No dual UI layer. This Linux-first decision supersedes original comparison thresholds, not a claim of universal superiority.
   Recommended task executor category: visual-engineering
   Closes: GAP-3 | W4 | References: task 5, task 12 decision and task 6 vocabulary (design only). Use only the winner at its tested revision. For the two-candidate test select Remove, not Append (which skips tagged files).
@@ -152,7 +152,7 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Run XenCRC from an out-of-tree environment with `PYTHONDONTWRITEBYTECODE=1`. Compare `git status --porcelain --ignored` before/after in both old repos. Use 5 GiB and 1,000 × 64 KiB for edges. Require Linux `fincore` zero resident bytes immediately before cold reads, full residency before warm; record actual reads. `python3 tools/bench.py memory --dir D` measures single-worker CPU release peak RSS for 1 MiB and sparse 8 GiB: ≤64 MiB and growth ≤8 MiB; stream oracle, never time sparse data as disk throughput. No speed thresholds in unit tests.
   Commit: Y | perf(bench): measure file workloads against storage and XenCRC
 
-- [ ] 10. Prototype GPU hashing and enforce the shipping decision
+- [x] 10. Prototype GPU hashing and enforce the shipping decision
   Recommended task executor category: ultrabrain
   Closes: GAP-4 | W5 | References: task 9, IS-4, https://zlib.net/manual.html (crc32_combine), https://docs.rs/wgpu/.
   Separate experimental Rust crate with wgpu compute, start on real Radeon 8060S via Vulkan. Process bounded chunks as independent ordered blocks, compute reflected IEEE CRCs with exact byte counts including tail, combine finalized values in file order using length-aware CRC concatenation, never plain XOR. Check empty, unaligned, random split and >4 GiB cases against CPU. Include adapter setup, staging, synchronization, readback, combination and result reporting. Reject software adapters. Reuse task 9 runner; five paired full-season trials alternating order with equivalent cache preparation per pair, warm and verified storage-backed separately. Record device/driver and all paired results. Never generalize a warm win to disk.
@@ -160,7 +160,7 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Acceptance and QA: `python3 tools/bench.py paired --profile season --runs 5 --dir D` captures real adapter samples and verdict; `python3 tools/bench.py self-test --inject device-loss` checks no partial results, `python3 tools/bench.py self-test --inject threshold` checks 80/100 passes, 81/100 fails and mismatched CRC always disqualifies. Evidence `task-10-gpu/` raw JSON, parity and decision.
   Commit: Y | perf(gpu): qualify acceleration against measured CPU jobs
 
-- [ ] 11. Package and prove native parity offline
+- [x] 11. Package and prove native parity offline
   Recommended task executor category: unspecified-high
   Closes: GAP-1–4 | W6 | References: tasks 1–10, IS-1–4.
   Add README with Rust import example, CLI/JSON schema, conventions, CLI migration notes, limitations, benchmark evidence, supported targets and offline use. Include dependency notices; leave licensing and name clearance to owner before any public release. No publication. Build local release archives (Linux tar.gz, Windows zip, macOS zip with GUI app bundle plus command binaries), SHA-256 checksums, unsigned local test artifacts clearly labeled. Keep optional GPU packaging separate per task 10. Provide `tools/package.py` and native CI matrix definition; no push, service activation or signing credentials. Use authorized native machines only; if unavailable record outstanding evidence, never claim cross-build as native proof.
@@ -195,15 +195,29 @@ W1 foundation → W2 independent policy modules and desktop comparison (task 12)
   Acceptance and QA: `cargo test --locked --test sfv` and external consumer writing a.sfv with here pointing to dot. Both a.sfv and here/a.sfv must be omitted, other/a.sfv retained. Retest collisions and escaping links. Evidence `.omo/evidence/task-15/`.
   Commit: Y | fix(sfv): exclude output through directory aliases
 
+- [x] 16. Make SFV jobs cancellable through publication and validate representability before preview
+  HEAVY. Preserve public API and no-clobber. Honor cancellation during staging and immediately before publication, remove owned stage, no applied rows on abort. Retain completed writes. Check cancellation during discovery and manifest parsing; bound untrusted records. Reject leading whitespace on data records with a line diagnostic, preserve indented comments and embedded spaces. Test deterministic pre-link cancellation and real signal during staging, oversized input, ambiguous names, invalid preview and late destination.
+- [x] 17. Reject manifest-only discovery flags in the CLI
+  Reject --recursive/-r and --video-only with verify --sfv and no PATH, usage exit 2; retain path-based discovery and explicit bypass. Test all forms.
+- [x] 18. Record the Linux Rune decision in docs/gui-decision.md
+  Document the pin, measured comparison, delegated selection and non-Linux limitations without adding probe sources.
+- [x] 19. Rebuild and recheck the corrected Linux package
+  Depends on 16–18. Repeat task 11 checks on corrected archive, native parity, signal regression and F1–F4 audits. Preserve previous receipts.
+
+- [x] 20. Publish only the SFV inode written by this job
+  HEAVY. Linux: stage unnamed in the output filesystem; publish from that open file without replacement. Fail closed on unsupported filesystems, never remove a re-bound path. Test substitution, conflict, cancellation before link and cancellation after publication. Preserve existing public APIs. Document limits.
+- [x] 21. Verify the ownership-safe Linux release and native replays
+  Repeat the offline package, prior regressions and 24-file native checks. Observe open descriptors instead of relying on obsolete stage filenames. Re-audit F1–F4 against this package.
+
 ## Final verification wave
 > Runs in parallel after ALL todos. ALL must APPROVE. Surface results and wait for the user's explicit okay before declaring complete.
-- [ ] F1. Plan compliance audit
+- [x] F1. Plan compliance audit
   Compare each accepted rule and matrix edge against code and evidence; reject missing native platforms or skipped GPU prototype. Save `F1.md`.
-- [ ] F2. Code quality review
+- [x] F2. Code quality review
   `cargo fmt --all -- --check`, `cargo clippy --workspace --all-targets --all-features --locked -- -D warnings`, `cargo test --workspace --all-features --locked`, `cargo test --doc --locked`, equivalent checks in isolated experiment. Inspect OS boundaries and unsafe blocks. Save `F2.txt`.
-- [ ] F3. Real manual QA
+- [x] F3. Real manual QA
   Agent drives packaged CLI, PTY and desktop on fresh copies of the 24-file conflict batch; attest 22 changes and both sentinels intact. Check cancellation and cleanup. Save `F3/`.
-- [ ] F4. Ideal-state fidelity
+- [x] F4. Ideal-state fidelity
   Reconcile table below, recompute GPU verdict from raw trials and reject misleading success, missing native evidence or unresolved unsafe renames. Save `F4.md`.
 
 ## Commit strategy
