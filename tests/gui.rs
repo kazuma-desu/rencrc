@@ -3,6 +3,8 @@
 // Exercise the binary's actual handlers as well as the form mapping.
 include!("../src/bin/rencrc-gui/main.rs");
 
+mod temp;
+
 use model::Action;
 use rencrc::jobs::Operation;
 use rencrc::tags::{Case, Format, Mode};
@@ -89,7 +91,7 @@ mod visual {
 
     #[gpui::test]
     fn clear_then_pick_requires_a_new_choice_before_apply(cx: &mut TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::temp::tempdir().unwrap();
         let z = dir.path().join("Z [11111111] [22222222].mkv");
         fs::write(&z, b"abc").unwrap();
         let (state, cx) = selected_file(cx, &dir);
@@ -111,7 +113,7 @@ mod visual {
 
     #[gpui::test]
     fn clear_alone_empties_the_candidate_field(cx: &mut TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::temp::tempdir().unwrap();
         let (state, cx) = selected_file(cx, &dir);
         activate(cx, "Clear (1)");
         state.read_with(cx, |state, cx| {
@@ -124,7 +126,7 @@ mod visual {
 
     #[gpui::test]
     fn drop_discards_the_single_file_candidate(cx: &mut TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::temp::tempdir().unwrap();
         let (state, cx) = selected_file(cx, &dir);
         let position = point(px(400.), px(400.));
         cx.simulate_event(FileDropEvent::Entered {
@@ -141,7 +143,7 @@ mod visual {
 
     #[gpui::test]
     fn cancelling_preview_and_picker_preserves_same_file_retry(cx: &mut TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::temp::tempdir().unwrap();
         let (state, cx) = selected_file(cx, &dir);
         state.update(cx, |state, cx| {
             preview(state);
@@ -169,7 +171,7 @@ mod visual {
 
     #[gpui::test]
     fn extended_recognition_resets_selection(cx: &mut TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::temp::tempdir().unwrap();
         let (state, cx) = selected_file(cx, &dir);
         activate(cx, "Extended");
         state.read_with(cx, |state, _| {
@@ -181,7 +183,7 @@ mod visual {
 
     #[gpui::test]
     fn editing_the_pattern_invalidates_the_number_not_just_the_preview(cx: &mut TestAppContext) {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = crate::temp::tempdir().unwrap();
         let (state, cx) = selected_file(cx, &dir);
         cx.update(|window, cx| {
             let pattern = state.read(cx).page().fields.pattern.clone();
@@ -250,7 +252,7 @@ fn manifest_only_and_control_characters_preserve_native_paths() {
 
 #[test]
 fn ambiguous_candidate_blocks_whole_batch_even_with_planned_rows() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::temp::tempdir().unwrap();
     let mut review = Review::default();
     review.edit().action = Action::Remove;
     for name in ["a [00000000].mkv", "b [00000000] [DEADBEEF].mkv"] {
@@ -311,7 +313,7 @@ fn form_maps_discovery_recognition_sources_and_output() {
 
 #[test]
 fn editing_even_then_reverting_discards_authorization() {
-    let dir = tempfile::tempdir().unwrap();
+    let dir = crate::temp::tempdir().unwrap();
     let path = dir.path().join("Show.mkv");
     fs::write(&path, b"123456789").unwrap();
     let mut review = Review::default();

@@ -15,6 +15,8 @@ use serde_json::{Value, json};
 use std::{collections::BTreeMap, fs, path::Path, process::Command, sync::atomic::AtomicBool};
 use tui::Field;
 
+mod temp;
+
 const CRC: u32 = 0xcbf4_3926;
 const PLAIN: &str = "--apply 星;$(echo) [x].mkv";
 const TAGGED: &str = "--apply 星;$(echo) [x] [CBF43926].mkv";
@@ -116,6 +118,24 @@ fn exercise(action: Action, malformed: bool) {
         Check => ("sfv_verify", Op::Verify, PLAIN, None, checked),
     };
     let reported = if malformed { SFV } else { input };
+    // Manifest rows and the manifest a job writes are canonical paths, which
+    // on Windows carry the verbatim prefix; other rows keep the input spelling.
+    let expected = |root: &Path| {
+        let canonical = root.canonicalize().unwrap();
+        let path = if action == Check && !malformed {
+            canonical.join(reported)
+        } else {
+            root.join(reported)
+        };
+        let dest = destination.map(|name| {
+            if action == Create {
+                canonical.join(name)
+            } else {
+                root.join(name)
+            }
+        });
+        (path, dest)
+    };
     let manifest = format!("{PLAIN} CBF43926\n").into_bytes();
     let mut before = Disk::from([
         (input.into(), b"123456789".to_vec()),
@@ -135,13 +155,7 @@ fn exercise(action: Action, malformed: bool) {
         after.insert(name.into(), bytes);
     }
     let fresh = || {
-        // Same root policy as tests/files.rs: canonical Windows paths are verbatim.
-        let dir = if cfg!(windows) {
-            tempfile::tempdir()
-        } else {
-            tempfile::tempdir_in(std::env::temp_dir().canonicalize().unwrap())
-        }
-        .unwrap();
+        let dir = temp::tempdir().unwrap();
         for (name, bytes) in &before {
             fs::write(dir.path().join(name), bytes).unwrap();
         }
@@ -196,8 +210,8 @@ fn exercise(action: Action, malformed: bool) {
         assert_eq!(result["summary"], json!({(label): 1}));
         assert_eq!(result["results"].as_array().unwrap().len(), 1);
         let row = &result["results"][0];
-        assert_eq!(row["path"], json!(root.join(reported)));
-        let dest = destination.map(|name| root.join(name));
+        let (path, dest) = expected(root);
+        assert_eq!(row["path"], json!(path));
         assert_eq!(row.get("destination"), Some(&json!(dest)));
         assert_eq!(row["status"], label);
         let error = (exit != 0).then_some(label);
@@ -234,8 +248,9 @@ fn exercise(action: Action, malformed: bool) {
             assert_eq!(report.preview.is_some(), status == Planned);
             assert_eq!(report.results.len(), 1);
             let row = &report.results[0];
-            assert_eq!(row.path, root.join(reported));
-            assert_eq!(row.destination, destination.map(|d| root.join(d)));
+            let (path, dest) = expected(root);
+            assert_eq!(row.path, path);
+            assert_eq!(row.destination, dest);
             assert_eq!(row.status, status);
             assert_eq!(row.calculated, crc);
             check_references(action, row, cli);

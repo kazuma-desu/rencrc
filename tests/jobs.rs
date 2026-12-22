@@ -3,14 +3,7 @@ use rencrc::tags::{Case, Format};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::{fs, io, path::Path};
 
-// Same root policy as tests/files.rs: canonical Windows paths are verbatim.
-fn fixture() -> io::Result<tempfile::TempDir> {
-    if cfg!(windows) {
-        tempfile::tempdir()
-    } else {
-        tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)
-    }
-}
+mod temp;
 
 fn check(job: Job<'_>) -> Report {
     run(job, &AtomicBool::new(false), |_| {})
@@ -22,7 +15,7 @@ fn commit(report: Report) -> Report {
 
 #[test]
 fn season_order_matches_and_pure_operations() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let mut paths = Vec::new();
     for n in (1..=12).rev() {
         let path = dir.path().join(format!("{n:02} [CBF43926].mkv"));
@@ -70,7 +63,7 @@ fn season_order_matches_and_pure_operations() -> io::Result<()> {
 
 #[test]
 fn season_validated_alias_keeps_first_input_rank() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let root = dir.path();
     fs::create_dir(root.join("Extras"))?;
     let z = root.join("z.mkv");
@@ -89,7 +82,7 @@ fn season_validated_alias_keeps_first_input_rank() -> io::Result<()> {
 
 #[test]
 fn season_explicit_edits_only() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let path = dir.path().join("Show--01.mkv");
     let tagged = dir.path().join("Show--01 [CBF43926].mkv");
     fs::write(&path, b"123456789")?;
@@ -114,7 +107,7 @@ fn season_explicit_edits_only() -> io::Result<()> {
 
 #[test]
 fn season_sfv_preview_apply_and_verify_without_paths() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let media = dir.path().join("a.mkv");
     let sfv = dir.path().join("list.sfv");
     fs::write(&media, b"123456789")?;
@@ -125,14 +118,14 @@ fn season_sfv_preview_apply_and_verify_without_paths() -> io::Result<()> {
     let mut job = Job::new(Verify, vec![]);
     job.manifest = Some(sfv);
     let report = check(job);
-    assert_eq!(report.results[0].path, media);
+    assert_eq!(report.results[0].path, media.canonicalize()?);
     assert_eq!(report.results[0].status, Matched);
     dir.close()
 }
 
 #[test]
 fn sfv_preview_refuses_unrepresentable_names_without_a_token() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let output = dir.path().join("list.sfv");
     let valid = dir.path().join("a b");
     fs::write(&valid, [])?;
@@ -161,7 +154,7 @@ fn sfv_preview_refuses_unrepresentable_names_without_a_token() -> io::Result<()>
 
 #[test]
 fn cancelled_manifest_job_stops_before_malformed_data() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let path = dir.path().join("bad.sfv");
     fs::write(&path, "invalid")?;
     let mut job = Job::new(Verify, vec![]);
@@ -174,7 +167,7 @@ fn cancelled_manifest_job_stops_before_malformed_data() -> io::Result<()> {
 
 #[test]
 fn adverse_sfv_rejects_directory_only_output_spellings() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let media = dir.path().join("a.mkv");
     fs::write(&media, b"123456789")?;
     let reports = ["new.sfv/", "new.sfv/."].map(|name| {
@@ -236,7 +229,7 @@ fn adverse_sfv_checks_original_spelling_before_shortening() -> io::Result<()> {
 fn adverse_sfv_refuses_invalid_parents_and_occupied_leaves() -> io::Result<()> {
     use std::os::unix::fs::symlink;
 
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let root = dir.path();
     let media = root.join("a.mkv");
     fs::write(&media, b"original")?;
@@ -268,7 +261,7 @@ fn adverse_sfv_refuses_invalid_parents_and_occupied_leaves() -> io::Result<()> {
 
 #[test]
 fn adverse_sources_one_stream_missing_and_malformed() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let path = dir.path().join("a [CBF43926].mkv");
     let sfv = dir.path().join("list.sfv");
     fs::write(&path, b"123456789")?;
@@ -321,7 +314,7 @@ fn adverse_sources_one_stream_missing_and_malformed() -> io::Result<()> {
 
 #[test]
 fn adverse_missing_ambiguous_and_priority() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let plain = dir.path().join("plain");
     let many = dir.path().join("[DEADBEEF] title [00000000].mkv");
     fs::write(&plain, [])?;
@@ -354,7 +347,7 @@ fn adverse_missing_ambiguous_and_priority() -> io::Result<()> {
 
 #[test]
 fn adverse_stale_preview_and_late_destination() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let src = dir.path().join("a [00000000]");
     let dst = dir.path().join("a");
     let sfv = dir.path().join("list.sfv");
@@ -379,7 +372,7 @@ fn adverse_stale_preview_and_late_destination() -> io::Result<()> {
 
 #[test]
 fn adverse_partial_season_and_cancellation() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let root = dir.path();
     let mut paths = vec![];
     for i in 0..24 {
@@ -431,7 +424,7 @@ fn adverse_partial_season_and_cancellation() -> io::Result<()> {
 
 #[test]
 fn sfv_cancellation_before_validation_and_after_publication() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let paths = ["a", "b"].map(|name| dir.path().join(name));
     for path in &paths {
         fs::write(path, [])?;
@@ -455,7 +448,7 @@ fn sfv_cancellation_before_validation_and_after_publication() -> io::Result<()> 
 
 #[test]
 fn adverse_apply_cancellation_retains_completed() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let paths = ["a [00000000]", "b [00000000]"].map(|p| dir.path().join(Path::new(p)));
     for p in &paths {
         fs::write(p, [])?;
@@ -476,7 +469,7 @@ fn adverse_apply_cancellation_retains_completed() -> io::Result<()> {
 
 #[test]
 fn adverse_no_selection_and_no_partial_manifest() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let root = dir.path();
     assert_eq!(check(Job::new(Calculate, vec![root.into()])).exit_code, 1);
     let a = root.join("a [DEADBEEF]");
@@ -508,7 +501,7 @@ fn adverse_no_selection_and_no_partial_manifest() -> io::Result<()> {
 
 #[test]
 fn adverse_leading_group_requires_selection_even_when_matching() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let path = dir.path().join("[00000000] title.mkv");
     fs::write(&path, [])?;
     let mut job = Job::new(Verify, vec![path]);
@@ -522,7 +515,7 @@ fn adverse_leading_group_requires_selection_even_when_matching() -> io::Result<(
 
 #[test]
 fn season_workers_bound_order_and_terminal_events() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let mut paths = vec![];
     for n in (0..20).rev() {
         let p = dir.path().join(n.to_string());
