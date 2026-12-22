@@ -1,9 +1,25 @@
 # Desktop GUI decision: Linux x86-64
 
-The owner delegated the framework choice. We selected **Rune + Rune Kit**
-for the optional `gui` feature. GPUI was for comparison only.
-[Cargo.toml](../Cargo.toml) pins both `rune` and `rune-kit` to Anomaly’s
-`c84f3504d67464814d8f3692144e5a0752a3530b`, as resolved in [Cargo.lock](../Cargo.lock).
+## GPUI v1 candidate
+
+On `gpui-v1`, the optional `gui` feature builds GPUI 0.3.0 and
+gpui-component 1.0.0. The owner preferred a GPUI implementation after
+reviewing the two previews. The accepted Rune build remains on
+`anime-crc32-linux-verified` at `e88049f`. The two toolkits are not
+compiled into the same executable.
+
+The desktop uses the same serialized jobs and single-use previews as
+the other interfaces. Input controls and the resizable divider use the
+component toolkit. The file list draws only requested rows; the inspector
+highlights changed filename spans and strikes out occupied destinations.
+Filtering changes the visible row indices, not the authorized changes.
+Use `cargo test --locked --all-features --test gui` to include GPUI's
+interaction tests. The `gui-tests` feature isn't needed for packaging.
+
+## Earlier comparison (not measurements of v1)
+
+The initial Linux release used Rune + Rune Kit at Anomaly revision
+`c84f3504d67464814d8f3692144e5a0752a3530b`.
 
 We favored Rune’s smaller preview dependency inventory and its UI tests for
 filtering, keyboard selection and theme changes. Both file previews handled

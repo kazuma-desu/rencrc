@@ -3,7 +3,6 @@ use rencrc::{
     sfv,
     tags::{Case, Format, Mode},
 };
-use rune::TextEdit;
 use std::path::{Path, PathBuf};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -70,14 +69,14 @@ pub struct Form {
     pub videos: bool,
     pub workers: usize,
     pub extended: bool,
-    pub pattern: TextEdit,
-    pub candidate: TextEdit,
+    pub pattern: String,
+    pub candidate: String,
     pub format: Format,
     pub lower: bool,
     pub filename: bool,
     pub require: bool,
-    pub literal: TextEdit,
-    pub manifest: TextEdit,
+    pub literal: String,
+    pub manifest: String,
 }
 
 impl Default for Form {
@@ -89,21 +88,21 @@ impl Default for Form {
             videos: false,
             workers: 1,
             extended: false,
-            pattern: TextEdit::default(),
-            candidate: TextEdit::default(),
+            pattern: String::new(),
+            candidate: String::new(),
             format: Format::Brackets,
             lower: false,
             filename: false,
             require: false,
-            literal: TextEdit::default(),
-            manifest: TextEdit::default(),
+            literal: String::new(),
+            manifest: String::new(),
         }
     }
 }
 
 impl Form {
     pub fn job(&self) -> Result<Job<'_>, &'static str> {
-        let manifest = (!self.manifest.text.is_empty()).then(|| PathBuf::from(&self.manifest.text));
+        let manifest = (!self.manifest.is_empty()).then(|| PathBuf::from(&self.manifest));
         let op = match self.action {
             Action::Calculate => Operation::Calculate,
             Action::Extract => Operation::Extract,
@@ -121,18 +120,17 @@ impl Form {
         job.filters.recursive = self.recursive;
         job.filters.videos_only = self.videos;
         if self.action.selectable() || self.action == Action::Append {
-            job.recognition = if !self.pattern.text.is_empty() {
-                Mode::Custom(&self.pattern.text)
+            job.recognition = if !self.pattern.is_empty() {
+                Mode::Custom(&self.pattern)
             } else if self.extended {
                 Mode::Extended
             } else {
                 Mode::Strict
             };
         }
-        if self.action.selectable() && !self.candidate.text.is_empty() {
+        if self.action.selectable() && !self.candidate.is_empty() {
             job.select = Some(
                 self.candidate
-                    .text
                     .parse::<usize>()
                     .ok()
                     .filter(|n| *n > 0)
@@ -146,9 +144,9 @@ impl Form {
         if self.action == Action::Verify {
             job.filename = self.filename;
             job.require_tag = self.require;
-            if !self.literal.text.is_empty() {
+            if !self.literal.is_empty() {
                 job.expected = Some(
-                    sfv::parse_crc(&self.literal.text)
+                    sfv::parse_crc(&self.literal)
                         .map_err(|_| "Expected CRC32 needs eight hex digits.")?,
                 );
             }
@@ -172,11 +170,6 @@ pub struct Review {
 impl Review {
     pub fn form(&self) -> &Form {
         &self.form
-    }
-
-    // Rune also borrows a lens for caret moves. Invalidate on change, not focus.
-    pub fn text_lens(&mut self, lens: fn(&mut Form) -> &mut TextEdit) -> &mut TextEdit {
-        lens(&mut self.form)
     }
 
     pub fn edit(&mut self) -> &mut Form {

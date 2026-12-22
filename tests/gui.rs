@@ -1,152 +1,212 @@
 #![cfg(feature = "gui")]
 
-// Exercise the binary's actual Rune handlers as well as the form mapping.
+// Exercise the binary's actual handlers as well as the form mapping.
 include!("../src/bin/rencrc-gui/main.rs");
 
 use model::Action;
-use rencrc::jobs::{Operation, Status};
+use rencrc::jobs::Operation;
 use rencrc::tags::{Case, Format, Mode};
-use rune::{Env, Key, KeyEvent, Mods, Runtime};
 use std::fs;
 
-fn selected_file(dir: &tempfile::TempDir) -> Runtime<State> {
-    let path = dir.path().join("A [DEADBEEF] [CBF43926].mkv");
-    fs::write(&path, b"123456789").unwrap();
-    let mut page = Page::new(vec![path]);
-    page.edit().action = Action::Remove;
-    let report = jobs::run(
-        page.review.form().job().unwrap(),
-        &AtomicBool::new(false),
-        |_| {},
-    );
-    page.review.finish(report);
-    page.filter_rows();
-    let size = (1280., 800.);
-    let app = App::new_with(AppSpec::without_init("rencrc", size, ui::view), move || {
-        State {
-            pages: vec![page],
-            current: 0,
-            sender: mpsc::channel().0,
-            dark: false,
-            kits: [ui::kit(false), ui::kit(true)],
+#[cfg(feature = "gui-tests")]
+mod visual {
+    use super::{Action, AtomicBool, State, fs, jobs};
+    use gpui::{
+        AppContext, Entity, ExternalPaths, FileDropEvent, KeyUpEvent, Keystroke, TestAppContext,
+        VisualTestContext, point, px, size,
+    };
+    use gpui_component::Root;
+
+    // Follow the rendered tab order rather than assuming fixed button positions.
+    fn activate(cx: &mut VisualTestContext, label: &str) {
+        let mut labels = Vec::new();
+        loop {
+            let tree = cx.update(|window, cx| {
+                window.draw(cx).clear(cx);
+                window.debug_a11y_tree_json().unwrap()
+            });
+            let tree: serde_json::Value = serde_json::from_str(&tree).unwrap();
+            let id = tree["gpui_focus"].as_str().unwrap_or_default();
+            let focused = tree["nodes"][id]["aria"]["label"]
+                .as_str()
+                .unwrap_or_default();
+            if focused == label {
+                cx.simulate_keystrokes("space");
+                cx.simulate_event(KeyUpEvent {
+                    keystroke: Keystroke::parse("space").unwrap(),
+                });
+                return;
+            }
+            labels.push(focused.to_owned());
+            assert!(
+                labels.len() <= tree["frame"]["tab_stop_count"].as_u64().unwrap() as usize,
+                "could not focus {label:?}: {labels:?}"
+            );
+            cx.update(|window, cx| window.focus_next(cx));
         }
-    });
-    let mut rt = app.headless_runtime(size, Env::new(false, 1.));
-    rt.frame(0.);
-    rt.frame(1. / 60.);
-    rt.click_by_role("button", "Use #2 · this file only");
-    rt.frame(0.);
-    assert_eq!(rt.state.page().review.form().job().unwrap().select, Some(2));
-    rt
-}
+    }
 
-#[test]
-fn clear_then_pick_requires_a_new_choice_before_apply() {
-    let dir = tempfile::tempdir().unwrap();
-    let z = dir.path().join("Z [11111111] [22222222].mkv");
-    fs::write(&z, b"abc").unwrap();
-    let mut rt = selected_file(&dir);
-    rt.click_by_role("button", "Clear (1)");
-    rt.frame(0.);
-    rt.click_by_role("button", "Add files");
-    rt.resolve_file_dialog_files(Some(vec![z.clone()])).unwrap();
-    rt.frame(0.);
-    let review = &mut rt.state.page_mut().review;
-    let report = jobs::run(
-        review.form().job().unwrap(),
-        &AtomicBool::new(false),
-        |_| {},
-    );
-    assert_eq!(report.results[0].path, z);
-    assert_eq!(report.results[0].status, Status::Ambiguous);
-    assert!(report.results[0].destination.is_none());
-    review.finish(report);
-    assert!(review.take_preview().is_none());
-}
+    fn preview(state: &mut State) {
+        let page = state.page_mut();
+        let report = jobs::run(
+            page.review.form().job().unwrap(),
+            &AtomicBool::new(false),
+            |_| {},
+        );
+        page.review.finish(report);
+        page.refresh();
+    }
 
-#[test]
-fn clear_alone_empties_the_candidate_field() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut rt = selected_file(&dir);
-    rt.click_by_role("button", "Clear (1)");
-    let form = rt.state.page().review.form();
-    assert!(form.inputs.is_empty());
-    assert!(form.candidate.text.is_empty());
-}
+    fn selected_file<'a>(
+        cx: &'a mut TestAppContext,
+        dir: &tempfile::TempDir,
+    ) -> (Entity<State>, &'a mut VisualTestContext) {
+        let path = dir.path().join("A [DEADBEEF] [CBF43926].mkv");
+        fs::write(&path, b"123456789").unwrap();
+        cx.update(gpui_component::init);
+        let mut state = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| {
+                let mut state = State::new(vec![path], window, cx);
+                state.page_mut().review.edit().action = Action::Remove;
+                preview(&mut state);
+                state
+            });
+            state = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let state = state.unwrap();
+        cx.simulate_resize(size(px(1280.), px(800.)));
+        cx.simulate_accessibility_activation();
+        activate(cx, "Use #2 · this file only");
+        state.read_with(cx, |state, cx| {
+            let page = state.page();
+            assert_eq!(page.review.form().job().unwrap().select, Some(2));
+            assert_eq!(page.fields.candidate.read(cx).value(), "2");
+        });
+        (state, cx)
+    }
 
-#[test]
-fn drop_discards_the_single_file_candidate() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut rt = selected_file(&dir);
-    rt.drop_files(vec!["Z.mkv".into()], Some((400., 400.)));
-    rt.frame(0.);
-    let job = rt.state.page().review.form().job().unwrap();
-    assert_eq!(job.inputs.len(), 2);
-    assert_eq!(job.select, None);
-}
+    #[gpui::test]
+    fn clear_then_pick_requires_a_new_choice_before_apply(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let z = dir.path().join("Z [11111111] [22222222].mkv");
+        fs::write(&z, b"abc").unwrap();
+        let (state, cx) = selected_file(cx, &dir);
+        activate(cx, "Clear (1)");
+        activate(cx, "Add files");
+        assert!(cx.did_prompt_for_paths());
+        cx.simulate_path_prompt_response(|_| Some(vec![z.clone()]));
+        cx.run_until_parked();
+        state.update(cx, |state, _| {
+            preview(state);
+            let review = &mut state.page_mut().review;
+            let report = review.report().unwrap();
+            assert_eq!(report.results[0].path, z);
+            assert_eq!(report.results[0].status, jobs::Status::Ambiguous);
+            assert!(report.results[0].destination.is_none());
+            assert!(review.take_preview().is_none());
+        });
+    }
 
-#[test]
-fn cancelling_preview_and_picker_preserves_same_file_retry() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut rt = selected_file(&dir);
-    let review = &mut rt.state.page_mut().review;
-    let report = jobs::run(
-        review.form().job().unwrap(),
-        &AtomicBool::new(false),
-        |_| {},
-    );
-    review.finish(report);
-    assert_eq!(review.apply_count(), Some(1));
-    rt.frame(0.);
-    rt.click_by_role("button", "Cancel");
-    rt.frame(0.);
-    assert!(rt.state.page().review.apply_count().is_none());
-    rt.click_by_role("button", "Add files");
-    rt.resolve_file_dialog_files(None).unwrap();
-    let retry = rt.state.page().review.form().job().unwrap();
-    assert_eq!(retry.select, Some(2));
-    let report = jobs::run(retry, &AtomicBool::new(false), |_| {});
-    assert_eq!(
-        report.results[0].destination,
-        Some(dir.path().join("A [DEADBEEF].mkv"))
-    );
-}
+    #[gpui::test]
+    fn clear_alone_empties_the_candidate_field(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, cx) = selected_file(cx, &dir);
+        activate(cx, "Clear (1)");
+        state.read_with(cx, |state, cx| {
+            let page = state.page();
+            assert!(page.review.form().inputs.is_empty());
+            assert!(page.review.form().candidate.is_empty());
+            assert!(page.fields.candidate.read(cx).value().is_empty());
+        });
+    }
 
-#[test]
-fn extended_recognition_resets_selection() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut rt = selected_file(&dir);
-    rt.click("Extended");
-    rt.frame(0.);
-    let form = rt.state.page().review.form();
-    assert!(form.extended);
-    assert_eq!(form.job().unwrap().select, None);
-}
+    #[gpui::test]
+    fn drop_discards_the_single_file_candidate(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, cx) = selected_file(cx, &dir);
+        let position = point(px(400.), px(400.));
+        cx.simulate_event(FileDropEvent::Entered {
+            position,
+            paths: ExternalPaths(["Z.mkv".into()].into_iter().collect()),
+        });
+        cx.simulate_event(FileDropEvent::Submit { position });
+        state.read_with(cx, |state, _| {
+            let job = state.page().review.form().job().unwrap();
+            assert_eq!(job.inputs.len(), 2);
+            assert_eq!(job.select, None);
+        });
+    }
 
-#[test]
-fn editing_the_pattern_invalidates_the_number_not_just_the_preview() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut rt = selected_file(&dir);
-    rt.click("Custom regex");
-    rt.frame(0.);
-    assert_eq!(rt.state.page().review.form().job().unwrap().select, Some(2));
-    rt.key(KeyEvent {
-        key: Key::Text("([A-F0-9]{8})".into()),
-        mods: Mods::default(),
-    });
-    rt.frame(0.);
-    let form = rt.state.page().review.form();
-    assert_eq!(form.pattern.text, "([A-F0-9]{8})");
-    assert_eq!(form.job().unwrap().select, None);
+    #[gpui::test]
+    fn cancelling_preview_and_picker_preserves_same_file_retry(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, cx) = selected_file(cx, &dir);
+        state.update(cx, |state, cx| {
+            preview(state);
+            assert_eq!(state.page().review.apply_count(), Some(1));
+            cx.notify();
+        });
+        activate(cx, "Cancel");
+        state.read_with(cx, |state, _| {
+            assert!(state.page().review.apply_count().is_none());
+        });
+        activate(cx, "Add files");
+        assert!(cx.did_prompt_for_paths());
+        cx.simulate_path_prompt_response(|_| None);
+        cx.run_until_parked();
+        state.read_with(cx, |state, _| {
+            let retry = state.page().review.form().job().unwrap();
+            assert_eq!(retry.select, Some(2));
+            let report = jobs::run(retry, &AtomicBool::new(false), |_| {});
+            assert_eq!(
+                report.results[0].destination,
+                Some(dir.path().join("A [DEADBEEF].mkv"))
+            );
+        });
+    }
+
+    #[gpui::test]
+    fn extended_recognition_resets_selection(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, cx) = selected_file(cx, &dir);
+        activate(cx, "Extended");
+        state.read_with(cx, |state, _| {
+            let form = state.page().review.form();
+            assert!(form.extended);
+            assert_eq!(form.job().unwrap().select, None);
+        });
+    }
+
+    #[gpui::test]
+    fn editing_the_pattern_invalidates_the_number_not_just_the_preview(cx: &mut TestAppContext) {
+        let dir = tempfile::tempdir().unwrap();
+        let (state, cx) = selected_file(cx, &dir);
+        cx.update(|window, cx| {
+            let pattern = state.read(cx).page().fields.pattern.clone();
+            pattern.update(cx, |input, cx| input.focus(window, cx));
+            window.draw(cx).clear(cx);
+        });
+        state.read_with(cx, |state, _| {
+            assert_eq!(state.page().review.form().job().unwrap().select, Some(2));
+        });
+        cx.simulate_input("([A-F0-9]{8})");
+        state.read_with(cx, |state, _| {
+            let form = state.page().review.form();
+            assert_eq!(form.pattern, "([A-F0-9]{8})");
+            assert_eq!(form.job().unwrap().select, None);
+        });
+    }
 }
 
 #[test]
 fn switching_workflows_excludes_hidden_fields() {
     let mut form = Form {
-        manifest: TextEdit::new("season.sfv"),
+        manifest: "season.sfv".into(),
         inputs: vec!["a.mkv".into()],
-        candidate: TextEdit::new("1"),
-        literal: TextEdit::new("ZZ"),
+        candidate: "1".into(),
+        literal: "ZZ".into(),
         ..Form::default()
     };
     for (action, operation, select) in [
@@ -178,7 +238,7 @@ fn switching_workflows_excludes_hidden_fields() {
 fn manifest_only_and_control_characters_preserve_native_paths() {
     let mut form = Form {
         action: Action::Check,
-        manifest: TextEdit::new("season.sfv"),
+        manifest: "season.sfv".into(),
         ..Form::default()
     };
     assert!(form.job().unwrap().inputs.is_empty());
@@ -203,8 +263,8 @@ fn ambiguous_candidate_blocks_whole_batch_even_with_planned_rows() {
         &AtomicBool::new(false),
         |_| {},
     );
-    assert_eq!(report.summary[&Status::Ambiguous], 1);
-    assert_eq!(report.summary[&Status::Planned], 1);
+    assert_eq!(report.summary[&jobs::Status::Ambiguous], 1);
+    assert_eq!(report.summary[&jobs::Status::Planned], 1);
     review.finish(report);
     assert!(review.apply_count().is_none());
     assert!(review.take_preview().is_none());
@@ -219,11 +279,11 @@ fn form_maps_discovery_recognition_sources_and_output() {
         videos: true,
         workers: 16,
         extended: true,
-        candidate: TextEdit::new("2"),
+        candidate: "2".into(),
         filename: true,
         require: true,
-        literal: TextEdit::new("cbf43926"),
-        manifest: TextEdit::new("set.sfv"),
+        literal: "cbf43926".into(),
+        manifest: "set.sfv".into(),
         ..Form::default()
     };
     let job = form.job().unwrap();
@@ -236,7 +296,7 @@ fn form_maps_discovery_recognition_sources_and_output() {
     assert_eq!(job.manifest, Some("set.sfv".into()));
     assert_eq!(job.select, Some(2));
     form.action = Action::Reformat;
-    form.pattern = TextEdit::new("custom");
+    form.pattern = "custom".into();
     form.format = Format::Braces;
     form.lower = true;
     let job = form.job().unwrap();
@@ -262,7 +322,7 @@ fn editing_even_then_reverting_discards_authorization() {
         &AtomicBool::new(false),
         |_| {},
     );
-    assert_eq!(report.results[0].status, Status::Planned);
+    assert_eq!(report.results[0].status, jobs::Status::Planned);
     review.finish(report);
     assert_eq!(review.apply_count(), Some(1));
     review.edit().recursive = true;
