@@ -49,7 +49,12 @@ fn selection() -> io::Result<()> {
     assert_eq!(filtered.companions, result.companions);
     assert_eq!(
         filtered.files,
-        ["Extras/nested.mkv", "Other.M2TS", "Show.mkv", "cover.jpg"].map(|n| root.join(n))
+        [
+            root.join("Extras").join("nested.mkv"),
+            root.join("Other.M2TS"),
+            root.join("Show.mkv"),
+            root.join("cover.jpg"),
+        ]
     );
     assert_eq!(
         select([root.join("Show.mkv")], Options::default()).companions,

@@ -203,7 +203,10 @@ fn discovery_patterns_and_manifest_use_shared_file_policy() -> io::Result<()> {
     assert_eq!(row["calculated"], "CBF43926");
     assert_eq!(
         row["warnings"][0]["path"],
-        root.join("Extras/a-CBF43926.en.srt").to_str().unwrap()
+        root.join("Extras")
+            .join("a-CBF43926.en.srt")
+            .to_str()
+            .unwrap()
     );
     for field in [
         "destination",
@@ -277,14 +280,17 @@ fn verify_sfv_discovery_flags_require_paths() -> io::Result<()> {
         );
     }
 
-    for (path, expected) in [("notes.txt", "notes.txt"), (".", "Extras/show.mkv")] {
+    for (path, expected) in [
+        ("notes.txt", root.join("notes.txt")),
+        (".", root.join("Extras").join("show.mkv")),
+    ] {
         let result = json_job(
             root,
             &["verify", "--sfv", "list.sfv", path, "-r", "--video-only"],
             0,
         );
         assert_eq!(result["summary"], json!({"matched": 1}));
-        assert_eq!(result["results"][0]["path"], json!(root.join(expected)));
+        assert_eq!(result["results"][0]["path"], json!(expected));
     }
     dir.close()
 }
