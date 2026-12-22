@@ -64,7 +64,9 @@ and put `--` before filenames that could be flags: `rencrc append --json -- '--a
 ones. `-r` / `--recursive` descends; `--video-only` limits discovery to
 `mkv mp4 avi webm mov m4v ts m2ts mpg mpeg wmv ogv` (case insensitive).
 Explicit files bypass that filter. Discovery skips symlinks and special files,
-deduplicates paths, and keeps distinct hardlink names. Matching subtitle
+deduplicates paths, and keeps distinct hardlink names. Links are never
+followed: an input reached through a linked folder fails with `io_error`
+instead. On macOS that includes `/tmp` and `/var`; pass `/private/tmp/...`. Matching subtitle
 companions (`ass ssa srt vtt sub idx`, optionally language-suffixed) produce
 warnings, not linked edits. Selected subtitles use their own bytes.
 All nine jobs accept `--jobs N` (1–16, default 1) and `--json`.

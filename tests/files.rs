@@ -1,20 +1,11 @@
 use rencrc::files::{Options, Snapshot, preview, select};
 use std::{fs, io, path::Path};
 
-fn fixture() -> io::Result<tempfile::TempDir> {
-    // macOS temporary roots may start with the /var symlink. Canonical Windows
-    // paths are verbatim, and joining onto them normalizes away the spellings
-    // these tests pass, so Windows keeps the native temporary root.
-    if cfg!(windows) {
-        tempfile::tempdir()
-    } else {
-        tempfile::tempdir_in(std::env::temp_dir().canonicalize()?)
-    }
-}
+mod temp;
 
 #[test]
 fn selection() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let root = dir.path();
     fs::create_dir(root.join("Extras"))?;
     let names = ["Show.en.ass", "Show.mkv", "cover.jpg", "Extras/nested.mkv"];
@@ -71,7 +62,7 @@ fn selection() -> io::Result<()> {
 
 #[test]
 fn selection_validates_each_spelling_before_filtering() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let root = dir.path();
     let video = root.join("Show.mkv");
     let cover = root.join("cover.jpg");
@@ -100,7 +91,7 @@ fn selection_validates_each_spelling_before_filtering() -> io::Result<()> {
 
 #[test]
 fn selection_deduplicates_only_validated_parent_aliases() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let root = dir.path();
     let extras = root.join("Extras");
     fs::create_dir(&extras)?;
@@ -123,8 +114,12 @@ fn selection_deduplicates_only_validated_parent_aliases() -> io::Result<()> {
     #[cfg(unix)]
     {
         std::os::unix::fs::symlink(&extras, root.join("link"))?;
-        let skipped = select([root.join("link/../Show.mkv")], Options::default());
-        assert!(skipped.files.is_empty() && skipped.errors.is_empty());
+        let through = root.join("link/../Show.mkv");
+        let refused = select([&through], Options::default());
+        assert!(refused.files.is_empty());
+        assert_eq!(refused.errors.len(), 1);
+        assert_eq!(refused.errors[0].0, through);
+        assert_eq!(refused.errors[0].1.kind(), io::ErrorKind::InvalidInput);
     }
     dir.close()
 }
@@ -132,7 +127,7 @@ fn selection_deduplicates_only_validated_parent_aliases() -> io::Result<()> {
 #[cfg(any(target_os = "linux", target_os = "macos"))]
 #[test]
 fn selection_rejects_overlong_spelling_before_explicit_bypass() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let root = dir.path();
     let video = root.join("Show.mkv");
     fs::create_dir(root.join("Extras"))?;
@@ -166,7 +161,7 @@ fn selection_rejects_overlong_spelling_before_explicit_bypass() -> io::Result<()
 fn selection_reports_denied_parent_traversal_before_filtering() -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
 
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let root = dir.path();
     let video = root.join("Show.mkv");
     let locked = root.join("locked");
@@ -205,28 +200,45 @@ fn selection_reports_denied_parent_traversal_before_filtering() -> io::Result<()
 #[test]
 fn selection_skips_links_special_files_and_preserves_native_names() -> io::Result<()> {
     use std::os::unix::{ffi::OsStrExt, fs::symlink, net::UnixListener};
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let p = dir.path();
-    let native = p.join(std::ffi::OsStr::from_bytes(b"\xff.mkv"));
+    // APFS refuses names that are not UTF-8, so macOS keeps a valid native name.
+    let raw: &[u8] = if cfg!(target_os = "macos") {
+        "ネイティブ.mkv".as_bytes()
+    } else {
+        b"\xff.mkv"
+    };
+    let native = p.join(std::ffi::OsStr::from_bytes(raw));
     fs::write(&native, [])?;
     symlink(&native, p.join("link"))?;
     symlink(p, p.join("loop"))?;
     let link = select([p.join("link/")], Options::default());
     assert!(link.files.is_empty() && link.errors.is_empty());
     let socket = UnixListener::bind(p.join("socket"))?;
+    let through = [
+        p.join("loop/link"),
+        p.join("loop").join(native.file_name().unwrap()),
+    ];
     let found = select(
-        [
-            p,
-            &p.join("loop/link"),
-            &p.join("loop").join(native.file_name().unwrap()),
-        ],
+        [p, &through[0], &through[1]],
         Options {
             recursive: true,
             videos_only: false,
         },
     );
     assert_eq!(found.files, [native]);
-    assert!(found.errors.is_empty());
+    let refused: Vec<_> = found
+        .errors
+        .iter()
+        .map(|(path, e)| (path, e.kind()))
+        .collect();
+    assert_eq!(
+        refused,
+        through
+            .iter()
+            .map(|path| (path, io::ErrorKind::InvalidInput))
+            .collect::<Vec<_>>()
+    );
     drop(socket);
     dir.close()
 }
@@ -238,7 +250,7 @@ fn proposal(path: &Path, name: &str) -> io::Result<(Snapshot, std::path::PathBuf
 #[cfg(all(target_os = "linux", target_arch = "x86_64"))]
 #[test]
 fn races_unsupported_primitive_never_falls_back() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let src = dir.path().join("src");
     fs::write(&src, b"untouched")?;
     let edit = preview(vec![proposal(&src, "dst")?]).remove(0)?;
@@ -300,7 +312,7 @@ fn races_unsupported_primitive_never_falls_back() -> io::Result<()> {
 
 #[test]
 fn races_collision_swap_and_safe_apply() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let p = dir.path();
     let src = p.join("src");
     fs::write(&src, b"123456789")?;
@@ -329,7 +341,7 @@ fn races_collision_swap_and_safe_apply() -> io::Result<()> {
 
 #[test]
 fn races_all_claimants_and_chains() -> io::Result<()> {
-    let dir = fixture()?;
+    let dir = temp::tempdir()?;
     let p = dir.path();
     for name in ["a", "b", "c", "d", "e", "f"] {
         fs::write(p.join(name), name)?;
