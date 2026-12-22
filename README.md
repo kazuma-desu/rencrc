@@ -10,6 +10,7 @@ and replacing a tag never repairs media.**
 
 From the checkout root, with the [pinned toolchain](rust-toolchain.toml) and
 locked dependencies already cached locally (including Git sources as needed):
+`mise install` sets up that toolchain and the CI tools in [mise.toml](mise.toml).
 
 ```sh
 cargo run --locked --offline --features cli --bin rencrc -- --help
