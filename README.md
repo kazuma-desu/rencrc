@@ -142,6 +142,18 @@ no undo log.
 
 ### Interactive review
 
+The `gpui-v1` desktop uses GPUI. For a first build, run the following from
+the checkout root with Cargo's registry available (or append `--offline`
+if the dependencies are cached):
+
+```sh
+cargo run --locked --features gui --bin rencrc-gui -- ./media
+```
+
+Omit `-- ./media` to open an empty workspace. On Linux the desktop needs
+a working graphics driver and a Wayland or X11 session. Rendering uses
+the GPU; checksum computation does not.
+
 Build the optional `rencrc-tui` (`tui`) and `rencrc-gui` (`gui`) targets
 alongside `rencrc` (`cli`) using their respective features. `rencrc tui [PATH...]`
 and `rencrc gui [PATH...]` launch only siblings of the CLI, not programs
@@ -160,10 +172,13 @@ restrict Apply.** Review all planned rows, including hidden ones.
   `a` opens confirmation (default No); choose Yes after checking the count.
   Esc backs out. `+` copies a draft, `c` cancels the current job, `?` shows
   help and `q` quits.
-- **Desktop** (800×600 minimum): drop paths or use Add files/Add folders;
-  Clear resets inputs. Run or Preview (Ctrl+R), filter (Ctrl+F), then use
-  arrows and File details to inspect candidates, comparisons and warnings.
-  Ambiguity blocks Apply for the whole job. Choose **Use #… · this file only**
+- **Desktop** (800×600 minimum): drop paths or use Add files (Ctrl+O) or
+  Add folders (Ctrl+Shift+O). Clear resets inputs. Choose a workflow and
+  open Options to configure it. Run or Preview (Ctrl+R), filter (Ctrl+F),
+  then use arrows and File details to inspect comparisons and warnings.
+  Click an outcome count to filter by that exact outcome; click it again
+  to reset. Drag the divider to resize the inspector or toggle it with Ctrl+I.
+  Ambiguity blocks Apply for the whole job. Choose **Use #…** for one file
   or set Tag # for one file and preview again. **Apply N of M** submits
   directly. Cancel/Esc stops work or discards a preview. New job (Ctrl+N),
   Previous and Next manage queued work; Ctrl+T switches theme, Ctrl+Q quits.

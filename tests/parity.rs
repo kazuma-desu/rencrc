@@ -46,9 +46,9 @@ fn forms(action: Action, root: &Path, job: &mut Job<'static>) -> (tui::Form, gui
         inputs: job.inputs.clone(),
         ..Default::default()
     };
-    g.manifest.text = sfv.to_str().unwrap().into();
+    g.manifest = sfv.to_str().unwrap().into();
     if matches!(action, Verify | Check) {
-        t.manifest = g.manifest.text.clone();
+        t.manifest = g.manifest.clone();
         job.manifest = Some(sfv);
     }
     match action {
@@ -56,7 +56,7 @@ fn forms(action: Action, root: &Path, job: &mut Job<'static>) -> (tui::Form, gui
             t.step(Field::Filename, true);
             t.expected = "cbf43926".into();
             g.filename = true;
-            g.literal.text = t.expected.clone();
+            g.literal = t.expected.clone();
             job.filename = true;
             job.expected = Some(CRC);
         }
@@ -64,8 +64,8 @@ fn forms(action: Action, root: &Path, job: &mut Job<'static>) -> (tui::Form, gui
             t.step(Field::Recognition, false);
             t.pattern = PATTERN.into();
             t.selection = "2".into();
-            g.pattern.text = PATTERN.into();
-            g.candidate.text = "2".into();
+            g.pattern = PATTERN.into();
+            g.candidate = "2".into();
             job.recognition = Mode::Custom(PATTERN);
             job.select = Some(2);
         }
@@ -78,7 +78,7 @@ fn forms(action: Action, root: &Path, job: &mut Job<'static>) -> (tui::Form, gui
             job.case = Case::Lower;
         }
         Create => {
-            t.output = g.manifest.text.clone();
+            t.output = g.manifest.clone();
             job.operation = Op::CreateSfv(root.join(SFV));
         }
         Calculate | Extract | Append | Remove | Check => {}
