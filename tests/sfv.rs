@@ -29,7 +29,11 @@ fn nested() {
     assert_eq!(entries[0].crc, 0xcbf4_3926);
     assert_eq!(
         entries[0].path,
-        dir.path().canonicalize().unwrap().join("Season 1/01.mkv")
+        dir.path()
+            .canonicalize()
+            .unwrap()
+            .join("Season 1")
+            .join("01.mkv")
     );
 }
 

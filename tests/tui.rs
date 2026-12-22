@@ -1,5 +1,7 @@
 #![cfg(feature = "tui")]
 
+mod temp;
+
 #[path = "../src/bin/rencrc-tui/app.rs"]
 mod app;
 #[path = "../src/bin/rencrc-tui/form.rs"]
@@ -105,7 +107,7 @@ fn finish(app: &mut App) {
 
 #[test]
 fn resize_unicode_and_escape_keep_review_bound_to_original_options() -> std::io::Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = temp::tempdir()?;
     let path = dir.path().join("月雪.mkv");
     fs::write(&path, b"123456789")?;
     let mut app = App::new(vec![path.clone()]);
@@ -170,7 +172,7 @@ fn resize_unicode_and_escape_keep_review_bound_to_original_options() -> std::io:
 
 #[test]
 fn queued_preview_cannot_be_applied_after_cancel() -> std::io::Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = temp::tempdir()?;
     let path = dir.path().join("one.mkv");
     fs::write(&path, [])?;
     let mut app = App::new(vec![path.clone()]);
@@ -197,7 +199,7 @@ fn queued_preview_cannot_be_applied_after_cancel() -> std::io::Result<()> {
 
 #[test]
 fn filtered_apply_defaults_to_no_and_consumes_entire_review_once() -> std::io::Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = temp::tempdir()?;
     for name in ["one.mkv", "two.mkv"] {
         fs::write(dir.path().join(name), b"123456789")?;
     }
@@ -247,7 +249,7 @@ fn frame(app: &mut App, width: u16, height: u16) -> String {
 
 #[test]
 fn resize_notice_blocks_hidden_jobs_and_edits_but_keeps_safe_keys() -> std::io::Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = temp::tempdir()?;
     let path = dir.path().join("Show--01.mkv");
     fs::write(&path, b"123456789")?;
     for (w, h) in [(40, 12), (47, 30), (100, 13)] {
@@ -274,7 +276,7 @@ fn resize_notice_blocks_hidden_jobs_and_edits_but_keeps_safe_keys() -> std::io::
 
 #[test]
 fn shrink_disarms_selected_yes_and_requires_fresh_review_and_confirmation() -> std::io::Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = temp::tempdir()?;
     let path = dir.path().join("one.mkv");
     fs::write(&path, b"123456789")?;
     let mut app = App::new(vec![path.clone()]);
@@ -358,7 +360,7 @@ fn remove_second(path: PathBuf) -> App {
 
 #[test]
 fn remove_requires_a_new_candidate_after_replacing_input() -> std::io::Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = temp::tempdir()?;
     let a = dir.path().join("A [DEADBEEF] [CBF43926].mkv");
     let z = dir.path().join("Z [11111111] [22222222].mkv");
     fs::write(&a, b"123456789")?;

@@ -1,3 +1,5 @@
+mod temp;
+
 use serde_json::{Value, json};
 use std::{
     collections::BTreeMap,
@@ -115,7 +117,7 @@ fn json_job(dir: &Path, args: &[&str], code: i32) -> Value {
 
 #[test]
 fn filename_and_sfv_disagree_without_hiding_either_comparison() -> io::Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = temp::tempdir()?;
     let path = "Show--01 [CBF43926].mkv";
     fs::write(dir.path().join(path), b"123456789")?;
     fs::write(dir.path().join("list.sfv"), format!("{path} 00000000\n"))?;
@@ -135,7 +137,7 @@ fn filename_and_sfv_disagree_without_hiding_either_comparison() -> io::Result<()
 
 #[test]
 fn edits_preview_apply_and_restore_exact_names() -> io::Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = temp::tempdir()?;
     let root = dir.path();
     let name = "Show--01.mkv";
     let tagged = "Show--01 [CBF43926].mkv";
@@ -185,7 +187,7 @@ fn edits_preview_apply_and_restore_exact_names() -> io::Result<()> {
 
 #[test]
 fn discovery_patterns_and_manifest_use_shared_file_policy() -> io::Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = temp::tempdir()?;
     let root = dir.path();
     fs::create_dir(root.join("Extras"))?;
     let name = "Extras/a-CBF43926.mkv";
@@ -203,7 +205,10 @@ fn discovery_patterns_and_manifest_use_shared_file_policy() -> io::Result<()> {
     assert_eq!(row["calculated"], "CBF43926");
     assert_eq!(
         row["warnings"][0]["path"],
-        root.join("Extras/a-CBF43926.en.srt").to_str().unwrap()
+        root.join("Extras")
+            .join("a-CBF43926.en.srt")
+            .to_str()
+            .unwrap()
     );
     for field in [
         "destination",
@@ -255,7 +260,7 @@ fn discovery_patterns_and_manifest_use_shared_file_policy() -> io::Result<()> {
 
 #[test]
 fn verify_sfv_discovery_flags_require_paths() -> io::Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = temp::tempdir()?;
     let root = dir.path();
     fs::create_dir(root.join("Extras"))?;
     fs::write(root.join("notes.txt"), b"123456789")?;
@@ -277,21 +282,24 @@ fn verify_sfv_discovery_flags_require_paths() -> io::Result<()> {
         );
     }
 
-    for (path, expected) in [("notes.txt", "notes.txt"), (".", "Extras/show.mkv")] {
+    for (path, expected) in [
+        ("notes.txt", root.join("notes.txt")),
+        (".", root.join("Extras").join("show.mkv")),
+    ] {
         let result = json_job(
             root,
             &["verify", "--sfv", "list.sfv", path, "-r", "--video-only"],
             0,
         );
         assert_eq!(result["summary"], json!({"matched": 1}));
-        assert_eq!(result["results"][0]["path"], json!(root.join(expected)));
+        assert_eq!(result["results"][0]["path"], json!(expected));
     }
     dir.close()
 }
 
 #[test]
 fn mixed_results_keep_rows_and_exit_priorities() -> io::Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = temp::tempdir()?;
     let root = dir.path();
     fs::write(root.join("untagged.mkv"), b"123456789")?;
     let all_missing = json_job(root, &["verify", "."], 1);
@@ -334,7 +342,7 @@ fn mixed_results_keep_rows_and_exit_priorities() -> io::Result<()> {
 
 #[test]
 fn syntax_errors_stay_off_json_stdout() -> io::Result<()> {
-    let dir = tempfile::tempdir()?;
+    let dir = temp::tempdir()?;
     for args in [
         &["verify", "a", "--expected", "ZZ"][..],
         &["verify", "a", "b", "--expected", "CBF43926"],
@@ -358,11 +366,12 @@ fn syntax_errors_stay_off_json_stdout() -> io::Result<()> {
     dir.close()
 }
 
-#[cfg(unix)]
+// APFS refuses names that are not UTF-8, so macOS cannot hold this input.
+#[cfg(all(unix, not(target_os = "macos")))]
 #[test]
 fn native_paths_survive_json_without_terminal_escapes() -> io::Result<()> {
     use std::{ffi::OsStr, os::unix::ffi::OsStrExt};
-    let dir = tempfile::tempdir()?;
+    let dir = temp::tempdir()?;
     let name = OsStr::from_bytes(b"file-\xff-\x1b[31m\n--apply.mkv");
     let path = dir.path().join(name);
     fs::write(&path, b"123456789")?;
@@ -388,7 +397,7 @@ fn native_paths_survive_json_without_terminal_escapes() -> io::Result<()> {
 #[test]
 fn launches_only_absolute_siblings_and_forwards_paths() -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;
-    let dir = tempfile::tempdir()?;
+    let dir = temp::tempdir()?;
     let cwd = dir.path().join("outside");
     let package = dir.path().join("package with spaces");
     fs::create_dir(&cwd)?;
@@ -436,7 +445,7 @@ fn sigint_after_progress_keeps_completed_and_unstarted_rows() -> io::Result<()> 
         time::Duration,
     };
 
-    let dir = tempfile::tempdir()?;
+    let dir = temp::tempdir()?;
     fs::write(dir.path().join("first"), b"123456789")?;
     fs::write(dir.path().join("third"), b"123456789")?;
     fs::File::create(dir.path().join("large"))?.set_len(8 * 1024 * 1024 * 1024)?;

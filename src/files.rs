@@ -70,7 +70,15 @@ fn inspect(path: &Path) -> io::Result<Option<(PathBuf, Metadata)>> {
         }
         let meta = fs::symlink_metadata(&checked)?;
         if linked(&meta) {
-            return Ok(None);
+            // Links are never followed. A linked input is skipped, but one reached
+            // through a linked folder (macOS /tmp and /var) is reported, not dropped.
+            if components.peek().is_none() {
+                return Ok(None);
+            }
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "a parent folder is a symbolic link; use the resolved path",
+            ));
         }
         if components.peek().is_none() {
             if meta.is_file() && requires_directory(path) {
