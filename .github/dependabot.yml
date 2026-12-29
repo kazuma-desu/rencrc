@@ -4,7 +4,6 @@ updates:
     directories:
       - "/"
       - "/benches"
-      - "/experiments/gpu"
     schedule:
       interval: weekly
     cooldown:

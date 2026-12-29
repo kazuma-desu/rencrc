@@ -3,7 +3,7 @@
 # dependencies = []
 # ///
 # How to run: python3 tools/bench.py cpu --profile season --runs 5 --dir D
-"""Benchmark CPU jobs, or pair the tuned season job with the isolated GPU runner."""
+"""Benchmark CPU jobs against storage and the pinned XenCRC calculator."""
 
 import argparse
 import hashlib
@@ -24,7 +24,6 @@ BENCH = ROOT / "benches"
 sys.dont_write_bytecode = True
 sys.path.insert(0, str(BENCH))
 
-import paired
 import trials
 from corpus import MIB, PROFILES, SEED, Corpus, fixtures
 from trials import (
@@ -62,7 +61,7 @@ class Arguments(argparse.Namespace):
     profile: str = ""
     inject: str = ""
     dir: Path = Path()
-    runs: int = paired.RUNS
+    runs: int = 5
 
 
 def text(*args: str | Path) -> str:
@@ -187,9 +186,7 @@ def benchmark(args: Arguments) -> int:
     directory = args.dir.absolute()
     profile = args.profile
     xen = legacy() if args.action == "cpu" else None
-    pairing = args.action == "paired"
-    default_out = "task-10-gpu" if pairing else "task-9-cpu"
-    output = Path(os.environ.get("BENCH_OUT", default_out)).absolute() / profile
+    output = Path(os.environ.get("BENCH_OUT", "task-9-cpu")).absolute() / profile
     output.mkdir(parents=True, exist_ok=False)
     manifest = BENCH / "Cargo.toml"
     _ = subprocess.run(
@@ -215,37 +212,18 @@ def benchmark(args: Arguments) -> int:
         if xen
         else None,
     }
-    if pairing:
-        paired.build(TARGET)
-        meta.update(
-            gpu_sha256=digest(paired.BINARY),
-            gpu_lock_sha256=digest(paired.CRATE / "Cargo.lock"),
-        )
     save(output / "settings.json", meta)
-    adapter = paired.edges(directory, output) if pairing else None
     report: dict[str, Mapping[str, Json]] = {}
     for name, count, size in PROFILES[profile]:
-        if pairing and name != "season":
-            continue
         with fixtures(directory, count, size) as corpus:
             reference = output / f"{name}.reference.json"
             save(reference, {"allocated": corpus.allocated, "files": corpus.reference})
-            if adapter is not None:
-                if digest(reference) != paired.SEASON_SHA:
-                    raise SystemExit("fixture inventory differs from verified season")
-                runners = paired.Runners(
-                    command(paired.CPU, corpus.directory, None), adapter
-                )
-                report[name] = runners.season(corpus, output)
-            elif xen:
+            if xen:
                 report[name] = cpu(corpus, args.runs, output / f"{name}.jsonl", xen)
             else:
                 report[name] = memory(corpus)
     save(output / "report.json", report)
     print("Finished profile", profile, output, flush=True)
-    if pairing:
-        print(json.dumps(report))
-        return int(not report["season"]["parity"])
     return 0 if xen else check_memory(report)
 
 
@@ -257,14 +235,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     actions = parser.add_subparsers(dest="action", required=True)
     _ = actions.add_parser("self-test").add_argument(
-        "--inject", choices=["bad-crc", "device-loss", "threshold"], required=True
+        "--inject", choices=["bad-crc"], required=True
     )
-    pair = actions.add_parser("paired")
-    _ = pair.add_argument("--profile", choices=["season"], required=True)
-    _ = pair.add_argument(
-        "--runs", type=int, choices=[paired.RUNS], default=paired.RUNS
-    )
-    _ = pair.add_argument("--dir", type=Path, required=True)
     bench = actions.add_parser("cpu")
     _ = bench.add_argument("--profile", choices=["season", "edges"], required=True)
     _ = bench.add_argument("--runs", type=int, default=5)
@@ -275,11 +247,6 @@ def main() -> int:
     args = parser.parse_args(namespace=Arguments())
     _ = signal.signal(signal.SIGTERM, interrupt)
     if args.action == "self-test":
-        if args.inject == "device-loss":
-            paired.build(TARGET)
-            return paired.loss_test()
-        if args.inject == "threshold":
-            return paired.threshold_test()
         return negative()
     if args.action == "cpu" and args.runs < 1:
         parser.error("runs must be positive")

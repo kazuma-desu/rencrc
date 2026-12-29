@@ -36,17 +36,14 @@ jobs:
           workspaces: |
             .
             benches
-            experiments/gpu
       - name: Format
         run: |
           cargo fmt --all -- --check
           cargo fmt --manifest-path benches/Cargo.toml --all -- --check
-          cargo fmt --manifest-path experiments/gpu/Cargo.toml --all -- --check
       - name: Clippy
         run: |
           cargo clippy --workspace --all-targets --all-features --locked -- -D warnings
           cargo clippy --manifest-path benches/Cargo.toml --all-targets --all-features --locked -- -D warnings
-          cargo clippy --manifest-path experiments/gpu/Cargo.toml --all-targets --all-features --locked -- -D warnings
 
   test:
     name: Test (${{ matrix.os }})
@@ -71,7 +68,7 @@ jobs:
       - run: cargo test --workspace --all-features --locked --no-fail-fast
 
   experiments:
-    name: Benches and GPU experiment
+    name: Benches
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
@@ -86,22 +83,8 @@ jobs:
         with:
           workspaces: |
             benches
-            experiments/gpu
       - run: cargo test --manifest-path benches/Cargo.toml --locked
       - run: python3 benches/test_bench.py
-      - name: GPU experiment CPU tests
-        run: cargo test --manifest-path experiments/gpu/Cargo.toml --locked --bins
-      # The native test needs a Radeon Vulkan adapter, which hosted runners lack.
-      - name: Build GPU native test without running it
-        run: cargo test --manifest-path experiments/gpu/Cargo.toml --locked --test native --no-run
-      - name: Summary
-        if: always()
-        run: |
-          {
-            echo "## Benches and GPU experiment"
-            echo
-            echo "The GPU native test was compiled but **not run**: it needs a Radeon Vulkan adapter."
-          } >> "$GITHUB_STEP_SUMMARY"
 
   deny:
     name: Dependency policy
@@ -115,11 +98,10 @@ jobs:
         with:
           version: 2026.10.25
           install_args: rust cargo-deny
-      - name: Check all three workspaces
+      - name: Check both workspaces
         run: |
           cargo deny --config deny.toml --all-features check
           cargo deny --config deny.toml --manifest-path benches/Cargo.toml --all-features check
-          cargo deny --config deny.toml --manifest-path experiments/gpu/Cargo.toml --all-features check
 
   actionlint:
     name: Actionlint

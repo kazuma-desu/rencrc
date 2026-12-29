@@ -255,8 +255,14 @@ and **1,848.313 ms** on the Radeon 8060S Vulkan prototype. All checksums
 agreed, but the GPU missed the 80%-of-CPU cutoff (1,454.864 ms), including
 startup, transfers and reporting. No fully resident warm pairs qualified for
 timing. These are host and workload observations, not physical drive traces,
-network-share predictions or a general GPU ranking. The [experiment](docs/gpu.md)
-stays separate; there is no GPU hashing flag.
+network-share predictions or a general GPU ranking.
+
+A December 29 follow-up verified both disk-backed and fully cached inputs.
+The prototype was slower in all four cases, including 131 ms versus 28 ms
+for a cached eight-file batch. The isolated hashing experiment and its CI
+and dependency-update hooks were retired; the [measurements and recovery
+revision](docs/gpu.md) remain. This retires one implementation, not GPU
+acceleration generally. GPU rendering in the desktop app is unchanged.
 
 Only Linux x86-64 has native verification. Windows x86-64 and macOS arm64
 checks are deferred. This is local, unpublished work. Project licensing and

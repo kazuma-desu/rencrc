@@ -9,8 +9,7 @@ The unsigned local archive includes the following alongside this file:
 - `LICENSES.txt` contains crate license and notice files. GPUI and GPUI
   Component declare Apache-2.0. GPUI Kit Assets declares Apache-2.0 for its
   code; `LICENSE-LUCIDE` covers Lucide icons (ISC) and Feather-derived icons
-  (MIT). Where present, `wgpu` renders the GUI. CRC32 runs on the CPU;
-  the separate `rencrc-gpu` hashing experiment is not packaged.
+  (MIT). Where present, `wgpu` renders the GUI. CRC32 runs on the CPU.
 - `COPYRIGHT-library.html` contains the pinned Rust standard library notices.
 
 ## Shared license texts
