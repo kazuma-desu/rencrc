@@ -8,7 +8,7 @@ publish = false
 
 [dependencies]
 crc32fast = "1.5.6"
-pollster = "0.4"
+pollster = "1.0"
 rencrc = { path = "../.." }
 serde_json = "1"
 wgpu = { version = "31.0.1", default-features = false, features = ["std", "vulkan", "wgsl"] }
