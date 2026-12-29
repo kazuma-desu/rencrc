@@ -396,10 +396,9 @@ fn run(request: Request<'_>) -> io::Result<u8> {
             // A closed diagnostics pipe must not abort file workers.
             let _ = writeln!(
                 io::stderr().lock(),
-                "read {:?}: {}/{}",
+                "read {:?}: {}",
                 event.path,
-                event.bytes,
-                event.total
+                rencrc::size_progress(event.bytes, event.total)
             );
         }
     };

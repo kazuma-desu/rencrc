@@ -8,7 +8,7 @@ mod temp;
 use model::Action;
 use rencrc::jobs::Operation;
 use rencrc::tags::{Case, Format, Mode};
-use std::fs;
+use std::{collections::BTreeMap, fs};
 
 #[cfg(feature = "gui-tests")]
 mod visual {
@@ -166,6 +166,59 @@ mod visual {
                 report.results[0].destination,
                 Some(dir.path().join("A [DEADBEEF].mkv"))
             );
+        });
+    }
+
+    #[gpui::test]
+    fn added_folder_lists_before_run_and_follows_the_options(cx: &mut TestAppContext) {
+        let dir = crate::temp::tempdir().unwrap();
+        let show = dir.path().join("Show");
+        crate::write(&show, &[("Season 1/a.mkv", 1), ("cover.jpg", 1)]);
+        cx.update(gpui_component::init);
+        let mut state = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| State::new(vec![], window, cx));
+            state = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let state = state.unwrap();
+        cx.simulate_resize(size(px(1280.), px(800.)));
+        cx.simulate_accessibility_activation();
+        let names = |cx: &VisualTestContext| {
+            state.read_with(cx, |state, _| {
+                let page = state.page();
+                assert!(page.listing.is_none() && page.review.report().is_none());
+                crate::names(&page.tree, &page.shown)
+            })
+        };
+        state.update_in(cx, |state, window, cx| {
+            state.add(vec![show.clone()], window, cx);
+        });
+        cx.run_until_parked();
+        assert_eq!(names(cx), ["Show", "Season 1", "cover.jpg"]);
+        let excluded = |cx: &VisualTestContext| {
+            state.read_with(cx, |state, _| state.page().tree.totals().excluded)
+        };
+        assert_eq!(excluded(cx), 0);
+        activate(cx, "Options");
+        activate(cx, "Video only");
+        cx.run_until_parked();
+        assert_eq!(names(cx), ["Show", "Season 1", "cover.jpg"]);
+        assert_eq!(excluded(cx), 1);
+        // The keyboard opens a folder, and a new listing keeps it open.
+        cx.update(|window, cx| {
+            let focus = state.read(cx).focus.clone();
+            focus.focus(window, cx);
+        });
+        cx.simulate_keystrokes("down right");
+        activate(cx, "Video only");
+        cx.run_until_parked();
+        assert_eq!(names(cx), ["Show", "Season 1", "a.mkv", "cover.jpg"]);
+        activate(cx, "Remove Show");
+        cx.run_until_parked();
+        assert!(names(cx).is_empty());
+        state.read_with(cx, |state, _| {
+            assert!(state.page().review.form().inputs.is_empty());
         });
     }
 
@@ -331,4 +384,244 @@ fn editing_even_then_reverting_discards_authorization() {
     review.edit().recursive = false;
     assert!(review.take_preview().is_none());
     assert_eq!(fs::read(path).unwrap(), b"123456789");
+}
+
+fn write(root: &std::path::Path, files: &[(&str, usize)]) {
+    for (name, len) in files {
+        let path = root.join(name);
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, vec![b'x'; *len]).unwrap();
+    }
+}
+
+fn listed(root: &std::path::Path, options: files::Options) -> Tree {
+    let inputs = [root.to_owned()];
+    let listing = files::list(&inputs, options, || false, |_| {});
+    Tree::build(&inputs, &listing, &[], None)
+}
+
+fn names(tree: &Tree, shown: &[usize]) -> Vec<String> {
+    let nodes = tree.nodes();
+    shown.iter().map(|&i| tree::name(&nodes[i].path)).collect()
+}
+
+const ALL: files::Options = files::Options {
+    recursive: true,
+    videos_only: false,
+};
+
+#[test]
+fn tree_opens_one_level_and_adds_up_folders() {
+    let dir = temp::tempdir().unwrap();
+    let root = dir.path().join("Show");
+    write(
+        &root,
+        &[
+            ("Season 1/a.mkv", 30),
+            ("Season 1/b.mkv", 10),
+            ("c.mkv", 60),
+        ],
+    );
+    write(&root, &[("cover.jpg", 5)]);
+    let videos = files::Options {
+        videos_only: true,
+        ..ALL
+    };
+    let mut tree = listed(&root, videos);
+    let shown = tree.visible("", None);
+    assert_eq!(
+        names(&tree, &shown),
+        ["Show", "Season 1", "c.mkv", "cover.jpg"]
+    );
+    let totals = tree.nodes()[0].totals.clone();
+    assert_eq!((totals.files, totals.size, totals.excluded), (3, 100, 1));
+    tree.toggle(1);
+    assert_eq!(tree.visible("", None).len(), 6);
+    let excluded = tree.visible("", Some(Only::Excluded));
+    assert_eq!(names(&tree, &excluded), ["Show", "cover.jpg"]);
+}
+
+#[test]
+fn progress_climbs_to_every_folder_and_cancelled_files_are_not_done() {
+    use jobs::Status::*;
+    let dir = temp::tempdir().unwrap();
+    let root = dir.path().join("Show");
+    write(
+        &root,
+        &[
+            ("Season 1/a.mkv", 30),
+            ("Season 1/b.mkv", 10),
+            ("c.mkv", 60),
+        ],
+    );
+    let inputs = [root.clone()];
+    let job = jobs::Job::new(Operation::Calculate, inputs.to_vec());
+    let mut job = job;
+    job.filters = ALL;
+    let mut tree = Tree::default();
+    let plan = |listing: &files::Selection, rows: &[jobs::FileResult]| {
+        tree = Tree::build(&inputs, listing, rows, None);
+    };
+    let _ = jobs::run_with_plan(job, &AtomicBool::new(false), plan, |_| {});
+    let tick = |bytes, total, status| Tick {
+        bytes,
+        total,
+        status,
+    };
+    assert_eq!(tree.tick(0, tick(15, 30, None)), 15);
+    assert_eq!(tree.current(1).unwrap().path, root.join("Season 1/a.mkv"));
+    let season = |tree: &Tree| tree.nodes()[1].totals.clone();
+    assert_eq!((season(&tree).read, season(&tree).done), (15, 0));
+    assert!((tree.nodes()[0].totals.fraction(true) - 0.15).abs() < 1e-6);
+    assert_eq!(tree.tick(0, tick(30, 30, Some(Matched))), 15);
+    // Skipped without being read: finished, but nothing was read.
+    assert_eq!(tree.tick(1, tick(0, 0, Some(Skipped))), 0);
+    assert_eq!((season(&tree).read, season(&tree).done), (40, 2));
+    tree.tick(2, tick(20, 60, None));
+    tree.tick(2, tick(20, 60, Some(Cancelled)));
+    let all = tree.nodes()[0].totals.clone();
+    assert_eq!((all.read, all.done, all.files), (60, 2, 3));
+    let outcomes = BTreeMap::from([(Matched, 1), (Skipped, 1), (Cancelled, 1)]);
+    assert_eq!(all.outcomes, outcomes);
+    // Applying moves an outcome instead of counting the file twice.
+    tree.tick(0, tick(30, 30, Some(Applied)));
+    let all = &tree.nodes()[0].totals;
+    assert_eq!((all.done, all.outcomes.get(&Matched)), (2, None));
+}
+
+#[test]
+fn filters_open_folders_and_keep_a_named_folder_whole() {
+    let dir = temp::tempdir().unwrap();
+    let root = dir.path().join("Show");
+    write(
+        &root,
+        &[
+            ("Season 1/a.mkv", 1),
+            ("Season 2/a.mkv", 1),
+            ("Season 2/b.mkv", 1),
+        ],
+    );
+    let tree = listed(&root, ALL);
+    let shown = tree.visible("b.mkv", None);
+    assert_eq!(names(&tree, &shown), ["Show", "Season 2", "b.mkv"]);
+    let shown = tree.visible("season 2", None);
+    assert_eq!(names(&tree, &shown), ["Show", "Season 2", "a.mkv", "b.mkv"]);
+    assert_eq!(tree.visible("", None).len(), 3);
+}
+
+#[test]
+fn inputs_keep_their_order_and_only_they_can_be_removed() {
+    let dir = temp::tempdir().unwrap();
+    write(
+        dir.path(),
+        &[("z/1.mkv", 1), ("a/2.mkv", 1), ("a/3.mkv", 1)],
+    );
+    let inputs = ["z", "a"].map(|name| dir.path().join(name));
+    let listing = files::list(&inputs, ALL, || false, |_| {});
+    let mut tree = Tree::build(&inputs, &listing, &[], None);
+    let shown = tree.visible("", None);
+    assert_eq!(names(&tree, &shown), ["z", "1.mkv", "a", "2.mkv", "3.mkv"]);
+    assert!(tree.inputs_at(1).is_empty());
+    assert_eq!(tree.inputs_at(0), [inputs[0].clone()]);
+    tree.remove(0);
+    let shown = tree.visible("", None);
+    assert_eq!(names(&tree, &shown), ["a", "2.mkv", "3.mkv"]);
+    assert_eq!((tree.parent(2), tree.totals().files), (Some(0), 2));
+}
+
+#[test]
+fn stopped_listing_marks_its_folder() {
+    let dir = temp::tempdir().unwrap();
+    write(dir.path(), &[("a/1.mkv", 1), ("b/2.mkv", 1)]);
+    let inputs = ["a", "b"].map(|name| dir.path().join(name));
+    let seen = std::cell::Cell::new(0);
+    let listing = files::list(&inputs, ALL, || seen.get() == 2, |n| seen.set(n));
+    let tree = Tree::build(&inputs, &listing, &[], None);
+    let partial: Vec<_> = tree.nodes().iter().map(|n| n.partial).collect();
+    assert_eq!(partial, [false, false, true]);
+}
+
+#[test]
+fn manifest_entries_hang_off_the_manifest_folder() {
+    let dir = temp::tempdir().unwrap();
+    write(dir.path(), &[("Season 1/a.mkv", 1), ("b.mkv", 1)]);
+    let manifest = dir.path().join("all.sfv");
+    fs::write(&manifest, "Season 1/a.mkv 00000000\nb.mkv 00000000\n").unwrap();
+    let form = Form {
+        action: Action::Check,
+        manifest: manifest.to_str().unwrap().into(),
+        ..Form::default()
+    };
+    let tree = planned(form);
+    let folder = tree::name(&dir.path().canonicalize().unwrap());
+    let shown = tree.visible("", None);
+    assert_eq!(names(&tree, &shown), [folder.as_str(), "Season 1", "b.mkv"]);
+    assert_eq!(tree.nodes()[0].totals.files, 2);
+}
+
+/// The tree a real worker sends for this form, with its final report applied.
+fn planned(form: Form) -> Tree {
+    let inputs = form.inputs.clone();
+    let (sender, requests) = mpsc::channel();
+    let request = Request {
+        index: 0,
+        cancel: Arc::new(AtomicBool::new(false)),
+        work: Work::Run(Box::new(form)),
+    };
+    assert!(sender.send(request).is_ok());
+    drop(sender);
+    let (updates, received) = async_channel::unbounded();
+    worker(requests, updates);
+    let mut tree = None;
+    while let Ok(update) = received.try_recv() {
+        match update {
+            Update::Planned(_, plan) => tree = Some(plan),
+            Update::Finished(_, report) => {
+                tree.as_mut().unwrap().sync(&inputs, &report.unwrap());
+            }
+            _ => {}
+        }
+    }
+    tree.unwrap()
+}
+
+#[test]
+fn run_lists_again_and_finishes_with_every_outcome() {
+    let dir = temp::tempdir().unwrap();
+    write(dir.path(), &[("gone.mkv", 1), ("Season 1/a.mkv", 1)]);
+    assert_eq!(listed(dir.path(), ALL).totals().files, 2);
+    fs::remove_file(dir.path().join("gone.mkv")).unwrap();
+    write(dir.path(), &[("Season 1/new.mkv", 7)]);
+    let tree = planned(Form {
+        inputs: vec![dir.path().to_owned()],
+        ..Form::default()
+    });
+    let shown = tree.visible("mkv", None);
+    assert_eq!(names(&tree, &shown)[1..], ["Season 1", "a.mkv", "new.mkv"]);
+    let totals = &tree.nodes()[0].totals;
+    assert_eq!((totals.done, totals.read), (2, 8));
+    let outcomes = BTreeMap::from([(jobs::Status::Calculated, 2)]);
+    assert_eq!(totals.outcomes, outcomes);
+}
+
+#[test]
+fn job_summary_shows_size_speed_and_time_left() {
+    let mut meter = Meter::default();
+    let start = Instant::now();
+    meter.add(start, 0);
+    meter.add(start + Duration::from_secs(2), 1_280_000_000);
+    let mut totals = tree::Totals {
+        files: 1_200,
+        done: 24,
+        size: 12_000_000_000,
+        read: 3_040_000_000,
+        ..Default::default()
+    };
+    assert_eq!(
+        meter.summary(&totals, true),
+        "3.0 / 12.0 GB · 640.0 MB/s · 14 s left"
+    );
+    assert_eq!(meter.summary(&totals, false), "24 / 1,200 files");
+    totals.size = 0;
+    assert_eq!(meter.summary(&totals, true), "24 / 1,200 files");
 }

@@ -1,4 +1,7 @@
-use crate::{ExternalPaths, KeyBinding, Page, State, results};
+use crate::{
+    ExternalPaths, KeyBinding, Page, State, results,
+    tree::{Kind, Only, count},
+};
 use gpui::{prelude::*, *};
 use gpui_component::{
     ActiveTheme, Disableable, Icon, Selectable, Sizable, StyledExt, Theme, ThemeMode, TitleBar,
@@ -201,7 +204,7 @@ impl State {
                         cx.notify();
                     })),
             )
-            .when(busy || count.is_some(), |bar| {
+            .when(busy || count.is_some() || page.listing.is_some(), |bar| {
                 bar.child(
                     Button::new("cancel")
                         .label("Cancel")
@@ -244,6 +247,28 @@ impl State {
             "end" => last,
             "pageup" => pos.saturating_sub(10),
             "pagedown" => (pos + 10).min(last),
+            "delete" => {
+                if let Some(i) = page.selected {
+                    self.remove(i, window, cx);
+                }
+                return;
+            }
+            side @ ("left" | "right") => {
+                let Some(i) = page.selected else { return };
+                let node = &page.tree.nodes()[i];
+                let folder = node.kind == Kind::Folder;
+                let open = folder && (node.open || page.filtering());
+                match (side, open) {
+                    ("left", true) if !page.filtering() => return self.toggle(i, cx),
+                    ("right", false) if folder => return self.toggle(i, cx),
+                    ("right", true) => (pos + 1).min(last),
+                    ("left", _) => match page.tree.parent(i) {
+                        Some(parent) => return self.select(parent, window, cx),
+                        None => return,
+                    },
+                    _ => return,
+                }
+            }
             _ => return,
         };
         if let Some(&index) = page.shown.get(next) {
@@ -256,19 +281,40 @@ impl Render for State {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let compact = window.viewport_size().width < px(985.);
         let page = self.page();
-        let count = page.search.len();
-        let summary = format!("{} / {count} shown", page.shown.len());
-        let message = if page.review.apply_count().is_some() && page.shown.len() != count {
-            "Apply includes hidden planned files"
-        } else if page.message.is_empty() {
-            "Read only until Apply"
+        let totals = page.tree.totals();
+        let listed = totals.files + totals.excluded;
+        let summary = if page.filtering() {
+            let nodes = page.tree.nodes();
+            let folder = |&&i: &&usize| nodes[i].kind != Kind::Folder;
+            let shown = page.shown.iter().filter(folder).count();
+            format!("{} / {} shown", count(shown), count(listed))
         } else {
-            &page.message
+            format!(
+                "{} files · {}",
+                count(totals.files),
+                rencrc::size(totals.size)
+            )
+        };
+        let reads = page.review.form().action.reads();
+        let message = if let Some(listing) = &page.listing {
+            format!("Listing… {} items · Esc stops", count(listing.count))
+        } else if !page.message.is_empty() && page.cancel.is_some() {
+            page.message.clone()
+        } else if let Some((done, all)) = page.applying {
+            format!("Applying {} / {} changes", count(done), count(all))
+        } else if page.cancel.is_some() {
+            page.meter.summary(&totals, reads)
+        } else if page.review.apply_count().is_some() && page.filtering() {
+            "Apply includes hidden planned files".into()
+        } else if page.message.is_empty() {
+            "Read only until Apply".into()
+        } else {
+            page.message.clone()
         };
         let border = cx.theme().border;
         let muted = cx.theme().muted_foreground;
         let list = self.results(window, cx);
-        let body = if self.inspector_open && count > 0 {
+        let body = if self.inspector_open && !page.tree.nodes().is_empty() {
             h_resizable("workspace")
                 .child(
                     resizable_panel()
@@ -299,12 +345,12 @@ impl Render for State {
                     .flex_1()
                     .min_w_0()
                     .truncate()
-                    .child(message.to_owned()),
+                    .child(message),
             )
             .child(div().text_color(muted).child(if compact {
                 "Ctrl+R  Run    Esc  Cancel"
             } else {
-                "↑ ↓  Select      Ctrl+F  Filter      Ctrl+R  Run / Preview      Esc  Cancel"
+                "↑ ↓  Select      ← →  Folders      Ctrl+F  Filter      Ctrl+R  Run / Preview      Esc  Cancel"
             }));
         let commands = v_flex()
             .flex_none()
@@ -324,28 +370,38 @@ impl Render for State {
             .min_w_0()
             .gap_2()
             .overflow_x_scroll();
-        if let Some(report) = page.review.report() {
-            for (&status, &n) in &report.summary {
+        let outcomes = page.review.report().into_iter().flat_map(|r| &r.summary);
+        let mut chips: Vec<_> = outcomes
+            .map(|(&status, &n)| {
                 let (label, color) = results::status(status, cx);
-                filters =
-                    filters.child(
-                        Button::new(("outcome", status as usize))
-                            .small()
-                            .ghost()
-                            .child(h_flex().gap_1p5().text_color(color).child(label).child(
-                                div().font_weight(FontWeight::SEMIBOLD).child(n.to_string()),
-                            ))
-                            .accessibility_label(format!("Filter {label}"))
-                            .selected(page.outcome == Some(status))
-                            .on_click(cx.listener(move |s, _, window, cx| {
-                                let page = s.page_mut();
-                                page.outcome = (page.outcome != Some(status)).then_some(status);
-                                page.filter_rows();
-                                s.focus.focus(window, cx);
-                                cx.notify();
-                            })),
-                    );
-            }
+                (Only::Status(status), label, color, n)
+            })
+            .collect();
+        if totals.excluded > 0 {
+            chips.push((Only::Excluded, "Excluded", muted, totals.excluded));
+        }
+        for (i, (only, label, color, n)) in chips.into_iter().enumerate() {
+            filters = filters.child(
+                Button::new(("outcome", i))
+                    .small()
+                    .ghost()
+                    .child(
+                        h_flex()
+                            .gap_1p5()
+                            .text_color(color)
+                            .child(label)
+                            .child(div().font_weight(FontWeight::SEMIBOLD).child(count(n))),
+                    )
+                    .accessibility_label(format!("Filter {label}"))
+                    .selected(page.only == Some(only))
+                    .on_click(cx.listener(move |s, _, window, cx| {
+                        let page = s.page_mut();
+                        page.only = (page.only != Some(only)).then_some(only);
+                        page.filter_rows();
+                        s.focus.focus(window, cx);
+                        cx.notify();
+                    })),
+            );
         }
         let filter = h_flex()
             .h(px(44.))
@@ -402,7 +458,7 @@ impl Render for State {
             }))
             .child(self.header(cx))
             .child(commands)
-            .when(count > 0, |v| v.child(filter))
+            .when(!page.tree.nodes().is_empty(), |v| v.child(filter))
             .child(v_flex().flex_1().min_h_0().overflow_hidden().child(body))
             .child(footer)
     }

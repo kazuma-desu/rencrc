@@ -176,8 +176,12 @@ restrict Apply.** Review all planned rows, including hidden ones.
   Esc backs out. `+` copies a draft, `c` cancels the current job, `?` shows
   help and `q` quits.
 - **Desktop** (800×600 minimum): drop paths or use Add files (Ctrl+O) or
-  Add folders (Ctrl+Shift+O). Clear resets inputs. Choose a workflow and
-  open Options to configure it. Run or Preview (Ctrl+R), filter (Ctrl+F),
+  Add folders (Ctrl+Shift+O). Folders are listed at once, without reading
+  contents, and open one level; Left/Right closes and opens them. Subfolders
+  are included unless you turn Recursive off. Anything left out stays visible
+  with the reason. Delete removes an added item and Clear removes them all.
+  Choose a workflow and open Options to configure it. Run or Preview (Ctrl+R)
+  lists again first, then shows progress per file and folder. Filter (Ctrl+F),
   then use arrows and File details to inspect comparisons and warnings.
   Click an outcome count to filter by that exact outcome; click it again
   to reset. Drag the divider to resize the inspector or toggle it with Ctrl+I.

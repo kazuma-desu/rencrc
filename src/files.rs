@@ -13,9 +13,27 @@ pub struct Options {
     pub videos_only: bool,
 }
 
+/// Why a listed path takes no part in the job.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Excluded {
+    NotVideo,
+    NotRecursive,
+    Link,
+    Special,
+}
+
 #[derive(Debug, Default)]
 pub struct Selection {
     pub files: Vec<PathBuf>,
+    /// Byte length of each file when it was listed, parallel to `files`.
+    pub sizes: Vec<u64>,
+    /// Folders whose entries were listed.
+    pub folders: Vec<PathBuf>,
+    pub excluded: Vec<(PathBuf, Excluded)>,
+    /// Input positions with the path each one resolved to.
+    pub roots: Vec<(usize, PathBuf)>,
+    /// Input positions that cancellation left incomplete.
+    pub unlisted: Vec<usize>,
     /// Warning pairs (video, subtitle), not instructions to rename either.
     pub companions: Vec<(PathBuf, PathBuf)>,
     pub errors: Vec<(PathBuf, io::Error)>,
@@ -114,6 +132,21 @@ pub fn select(inputs: impl IntoIterator<Item = impl AsRef<Path>>, options: Optio
     select_with_origin(inputs, options, || false, |_, _| {})
 }
 
+/// Select without reading contents. `progress` receives the number of files
+/// and folders found so far. Cancelling keeps what was found.
+pub fn list(
+    inputs: impl IntoIterator<Item = impl AsRef<Path>>,
+    options: Options,
+    cancelled: impl Fn() -> bool,
+    mut progress: impl FnMut(usize),
+) -> Selection {
+    let mut count = 0;
+    select_with_origin(inputs, options, cancelled, |_, _| {
+        count += 1;
+        progress(count);
+    })
+}
+
 pub(crate) fn select_with_origin(
     inputs: impl IntoIterator<Item = impl AsRef<Path>>,
     options: Options,
@@ -124,9 +157,6 @@ pub(crate) fn select_with_origin(
     let mut pending = Vec::new();
     let mut spellings = BTreeSet::new();
     for (index, input) in inputs.into_iter().enumerate() {
-        if cancelled() {
-            return result;
-        }
         match absolute_input(input.as_ref()) {
             Ok(path) => {
                 if spellings.insert(path.as_os_str().to_owned()) {
@@ -135,6 +165,7 @@ pub(crate) fn select_with_origin(
             }
             Err(e) => {
                 origin(input.as_ref(), index);
+                result.roots.push((index, input.as_ref().to_owned()));
                 result.errors.push((input.as_ref().to_owned(), e));
             }
         }
@@ -143,26 +174,48 @@ pub(crate) fn select_with_origin(
     pending.reverse();
     let mut dirs = BTreeSet::new();
     let mut subtitles = Vec::new();
-    while let Some((path, explicit, index)) = pending.pop() {
+    let mut found = Vec::new();
+    'list: while let Some((path, explicit, index)) = pending.pop() {
         if cancelled() {
-            return result;
+            pending.push((path, explicit, index));
+            break;
         }
-        let (path, meta) = match inspect(&path) {
+        let entry = inspect(&path);
+        if explicit {
+            let root = match &entry {
+                Ok(Some((path, _))) => path,
+                _ => &path,
+            };
+            result.roots.push((index, root.clone()));
+        }
+        let (path, meta) = match entry {
             Ok(Some(entry)) => entry,
-            Ok(None) => continue,
+            Ok(None) => {
+                result.excluded.push((path, Excluded::Link));
+                continue;
+            }
             Err(e) => {
                 origin(&path, index);
                 result.errors.push((path, e));
                 continue;
             }
         };
-        if meta.is_dir() && (explicit || options.recursive) && dirs.insert(path.clone()) {
+        if meta.is_dir() {
+            if !explicit && !options.recursive {
+                result.excluded.push((path, Excluded::NotRecursive));
+                continue;
+            }
+            if !dirs.insert(path.clone()) {
+                continue;
+            }
             origin(&path, index);
+            result.folders.push(path.clone());
             match fs::read_dir(&path) {
                 Ok(entries) => {
                     for entry in entries {
                         if cancelled() {
-                            return result;
+                            pending.push((path, false, index));
+                            break 'list;
                         }
                         match entry {
                             Ok(entry) => pending.push((entry.path(), false, index)),
@@ -178,12 +231,31 @@ pub(crate) fn select_with_origin(
             }
             if explicit || !options.videos_only || matches_extension(&path, VIDEO) {
                 origin(&path, index);
-                result.files.push(path);
+                found.push((path, meta.len()));
+            } else {
+                result.excluded.push((path, Excluded::NotVideo));
             }
+        } else {
+            result.excluded.push((path, Excluded::Special));
         }
     }
-    result.files.sort();
-    result.files.dedup();
+    found.sort();
+    found.dedup_by(|a, b| a.0 == b.0);
+    (result.files, result.sizes) = found.into_iter().unzip();
+    result.folders.sort();
+    // An input can bring back what a folder scan left out.
+    let (files, folders) = (&result.files, &result.folders);
+    result
+        .excluded
+        .retain(|(p, _)| files.binary_search(p).is_err() && folders.binary_search(p).is_err());
+    result.excluded.sort();
+    result.excluded.dedup_by(|a, b| a.0 == b.0);
+    if !pending.is_empty() {
+        result.unlisted = pending.into_iter().map(|(_, _, index)| index).collect();
+        result.unlisted.sort_unstable();
+        result.unlisted.dedup();
+        return result;
+    }
     let mut videos = BTreeMap::<_, Vec<_>>::new();
     for video in &result.files {
         if cancelled() {

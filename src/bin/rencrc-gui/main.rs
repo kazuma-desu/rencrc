@@ -1,6 +1,7 @@
 mod controls;
 mod model;
 mod results;
+mod tree;
 mod ui;
 
 use gpui::{
@@ -10,9 +11,13 @@ use gpui::{
 };
 use gpui_component::{Root, Theme, TitleBar};
 use model::{Form, Review, display};
-use rencrc::jobs::{self, Preview, Report, Status};
+use rencrc::{
+    files,
+    jobs::{self, Phase, Preview, Report},
+};
 use std::{
-    path::{Path, PathBuf},
+    collections::HashMap,
+    path::PathBuf,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -21,18 +26,34 @@ use std::{
     thread,
     time::{Duration, Instant},
 };
+use tree::{Meter, Only, Tick, Tree};
+
+/// What a listing depends on.
+type Listed = (Vec<PathBuf>, bool, bool);
+
+struct Listing {
+    cancel: Arc<AtomicBool>,
+    count: usize,
+}
 
 struct Page {
     review: Review,
     fields: controls::Fields,
     cancel: Option<Arc<AtomicBool>>,
     message: String,
+    tree: Tree,
+    listing: Option<Listing>,
+    listed: Option<Listed>,
+    /// Tells a current listing from one that has been replaced.
+    generation: u64,
+    meter: Meter,
+    /// Changes finished and planned while applying.
+    applying: Option<(usize, usize)>,
     shown: Vec<usize>,
     selected: Option<usize>,
     scroll: UniformListScrollHandle,
-    search: Vec<String>,
     query: String,
-    outcome: Option<Status>,
+    only: Option<Only>,
 }
 
 impl Page {
@@ -47,12 +68,17 @@ impl Page {
             fields: controls::Fields::new(index, window, cx),
             cancel: None,
             message: String::new(),
+            tree: Tree::default(),
+            listing: None,
+            listed: None,
+            generation: 0,
+            meter: Meter::default(),
+            applying: None,
             shown: Vec::new(),
             selected: None,
             scroll: UniformListScrollHandle::new(),
-            search: Vec::new(),
             query: String::new(),
-            outcome: None,
+            only: None,
         };
         page.review.edit().inputs = paths;
         page.refresh();
@@ -63,46 +89,66 @@ impl Page {
         self.message.clear();
         if self.review.report().is_some() {
             self.review.edit();
+            self.tree.reset();
+            // Applied changes renamed files, so list them again.
+            self.listed = None;
             self.refresh();
         }
         self.review.edit()
     }
 
+    /// Show the latest listing or report without a filter from the last one.
     fn refresh(&mut self) {
-        let name = |path: &Path| display(path.file_name().map_or(path, Path::new)).to_lowercase();
-        self.search = match self.review.report() {
-            Some(report) => report
-                .results
-                .iter()
-                .map(|row| {
-                    let mut text = name(&row.path);
-                    text.push(' ');
-                    text.push_str(&results::label(row.status).to_lowercase());
-                    text
-                })
-                .collect(),
-            None => self.review.form().inputs.iter().map(|p| name(p)).collect(),
-        };
-        self.outcome = None;
-        self.filter_rows();
+        if let Some(report) = self.review.report() {
+            self.tree.sync(&self.review.form().inputs, report);
+        }
+        self.only = None;
+        self.layout();
+    }
+
+    fn replace_tree(&mut self, mut tree: Tree) {
+        tree.keep_open(&self.tree);
+        let selected = self.selected.and_then(|i| self.tree.nodes().get(i));
+        self.selected =
+            selected.and_then(|old| tree.nodes().iter().position(|n| n.path == old.path));
+        self.tree = tree;
+        self.layout();
+    }
+
+    fn filtering(&self) -> bool {
+        self.only.is_some() || !self.query.is_empty()
+    }
+
+    /// Recompute the shown rows. A selection that closing a folder hides
+    /// moves up to that folder.
+    fn layout(&mut self) {
+        self.shown = self.tree.visible(&self.query, self.only);
+        while let Some(i) = self.selected
+            && self.shown.binary_search(&i).is_err()
+        {
+            self.selected = self.tree.parent(i);
+        }
+        self.selected = self.selected.or(self.shown.first().copied());
     }
 
     fn filter_rows(&mut self) {
-        self.shown.clear();
-        let report = self.review.report();
-        self.shown.extend((0..self.search.len()).filter(|&i| {
-            self.outcome
-                .is_none_or(|status| report.is_some_and(|r| r.results[i].status == status))
-                && (self.query.is_empty() || self.search[i].contains(&self.query))
-        }));
-        let pos = self
-            .selected
-            .and_then(|i| self.shown.binary_search(&i).ok())
-            .unwrap_or(0);
-        self.selected = self.shown.get(pos).copied();
-        if self.selected.is_some() {
+        self.layout();
+        self.reveal();
+    }
+
+    fn reveal(&self) {
+        if let Some(i) = self.selected
+            && let Ok(pos) = self.shown.binary_search(&i)
+        {
             self.scroll.scroll_to_item(pos, ScrollStrategy::Center);
         }
+    }
+
+    fn drop_listing(&mut self) {
+        if let Some(listing) = self.listing.take() {
+            listing.cancel.store(true, Ordering::SeqCst);
+        }
+        self.generation += 1;
     }
 
     fn reset_candidate(&mut self, window: &mut Window, cx: &mut App) {
@@ -116,6 +162,10 @@ impl Page {
         if let Some(cancel) = &self.cancel {
             cancel.store(true, Ordering::SeqCst);
             self.message = "Cancelling…".into();
+        } else if let Some(listing) = &self.listing {
+            // The partial listing arrives as usual and is marked as such.
+            listing.cancel.store(true, Ordering::SeqCst);
+            self.message = "Listing stopped. Run lists everything again.".into();
         } else if self.review.take_preview().is_some() {
             self.edit();
             self.message = "Preview cancelled. No changes made.".into();
@@ -135,8 +185,12 @@ struct Request {
 }
 
 enum Update {
-    Progress(usize, String),
+    Started(usize),
+    Planned(usize, Tree),
+    Progress(usize, HashMap<usize, Tick>),
     Finished(usize, Result<Report, &'static str>),
+    Listing(usize, u64, usize),
+    Listed(usize, u64, Tree),
 }
 
 fn worker(requests: mpsc::Receiver<Request>, updates: async_channel::Sender<Update>) {
@@ -146,29 +200,51 @@ fn worker(requests: mpsc::Receiver<Request>, updates: async_channel::Sender<Upda
         work,
     } in requests
     {
-        let mut last = None;
+        let mut last = Instant::now();
+        let mut ticks = HashMap::new();
         let progress = |event: jobs::Event<'_>| {
-            if last.is_some_and(|t: Instant| t.elapsed() < Duration::from_millis(80)) {
+            if event.phase == Phase::Apply {
                 return;
             }
-            last = Some(Instant::now());
-            let name = display(event.path.file_name().map_or(event.path, Path::new));
-            let line = format!(
-                "{:?} #{} · {} / {} bytes · {name}",
-                event.phase,
-                event.index + 1,
-                event.bytes,
-                event.total
-            );
-            if updates.try_send(Update::Progress(index, line)).is_err() && updates.is_closed() {
-                cancel.store(true, Ordering::SeqCst);
+            let tick = Tick {
+                bytes: event.bytes,
+                total: event.total,
+                status: event.status,
+            };
+            ticks.insert(event.index, tick);
+            if last.elapsed() < Duration::from_millis(80) {
+                return;
+            }
+            last = Instant::now();
+            match updates.try_send(Update::Progress(index, std::mem::take(&mut ticks))) {
+                Ok(()) => {}
+                // The window is behind; send these with the next batch.
+                Err(async_channel::TrySendError::Full(Update::Progress(_, unsent))) => {
+                    ticks = unsent;
+                }
+                Err(_) => cancel.store(true, Ordering::SeqCst),
             }
         };
         let result = if cancel.load(Ordering::SeqCst) {
             Err("Cancelled before starting")
+        } else if updates.send_blocking(Update::Started(index)).is_err() {
+            break;
         } else {
             match work {
-                Work::Run(form) => form.job().map(|job| jobs::run(job, &cancel, progress)),
+                Work::Run(form) => form.job().map(|job| {
+                    // Entries of a manifest checked on its own hang off its folder.
+                    let base = job
+                        .manifest
+                        .as_ref()
+                        .filter(|_| form.inputs.is_empty())
+                        .and_then(|path| path.parent()?.canonicalize().ok());
+                    let plan = |listing: &files::Selection, rows: &[jobs::FileResult]| {
+                        let tree = Tree::build(&form.inputs, listing, rows, base.as_deref());
+                        // A closed window also cancels through `progress`.
+                        let _ = updates.send_blocking(Update::Planned(index, tree));
+                    };
+                    jobs::run_with_plan(job, &cancel, plan, progress)
+                }),
                 Work::Apply(token) => Ok(jobs::apply(token, &cancel, progress)),
             }
         };
@@ -189,13 +265,15 @@ struct State {
     options_open: bool,
     sender: Option<mpsc::Sender<Request>>,
     worker: Option<thread::JoinHandle<()>>,
+    listings: async_channel::Sender<Update>,
     updates: async_channel::Receiver<Update>,
 }
 
 impl Drop for State {
     fn drop(&mut self) {
         for page in &self.pages {
-            if let Some(cancel) = &page.cancel {
+            let listing = page.listing.as_ref().map(|listing| &listing.cancel);
+            for cancel in page.cancel.iter().chain(listing) {
                 cancel.store(true, Ordering::SeqCst);
             }
         }
@@ -217,6 +295,7 @@ impl State {
         focus.focus(window, cx);
         let (sender, requests) = mpsc::channel();
         let (tx, updates) = async_channel::bounded(32);
+        let listings = tx.clone();
         let mut first = Page::new(paths, 0, window, cx);
         let worker = match thread::Builder::new()
             .name("rencrc jobs".into())
@@ -233,10 +312,7 @@ impl State {
             while let Ok(update) = events.recv().await {
                 if this
                     .update_in(cx, |state, window, cx| {
-                        match update {
-                            Update::Progress(i, line) => state.pages[i].message = line,
-                            Update::Finished(i, result) => state.finish(i, result, window, cx),
-                        }
+                        state.update(update, window, cx);
                         cx.notify();
                     })
                     .is_err()
@@ -246,7 +322,8 @@ impl State {
             }
         })
         .detach();
-        Self {
+        cx.observe_self(Self::list_inputs).detach();
+        let mut state = Self {
             pages: vec![first],
             current: 0,
             focus,
@@ -254,7 +331,118 @@ impl State {
             options_open: false,
             sender: Some(sender),
             worker,
+            listings,
             updates,
+        };
+        state.list_inputs(cx);
+        state
+    }
+
+    /// Runs after every change, so whatever edits the inputs or the options a
+    /// listing depends on needs no call of its own.
+    fn list_inputs(&mut self, cx: &mut Context<Self>) {
+        let index = self.current;
+        let page = &mut self.pages[index];
+        if page.cancel.is_some() || page.review.report().is_some() {
+            return;
+        }
+        let form = page.review.form();
+        let current = page
+            .listed
+            .as_ref()
+            .is_some_and(|(inputs, recursive, videos)| {
+                *inputs == form.inputs && (*recursive, *videos) == (form.recursive, form.videos)
+            });
+        if current {
+            return;
+        }
+        let inputs = form.inputs.clone();
+        let options = files::Options {
+            recursive: form.recursive,
+            videos_only: form.videos,
+        };
+        page.listed = Some((inputs.clone(), form.recursive, form.videos));
+        page.drop_listing();
+        if inputs.is_empty() {
+            page.replace_tree(Tree::default());
+            cx.notify();
+            return;
+        }
+        page.tree.await_inputs(&inputs);
+        page.layout();
+        let cancel = Arc::new(AtomicBool::new(false));
+        page.listing = Some(Listing {
+            cancel: cancel.clone(),
+            count: 0,
+        });
+        let generation = page.generation;
+        let updates = self.listings.clone();
+        cx.background_spawn(async move {
+            let mut last = Instant::now();
+            let listing = files::list(
+                &inputs,
+                options,
+                || cancel.load(Ordering::SeqCst),
+                |count| {
+                    if last.elapsed() >= Duration::from_millis(80) {
+                        last = Instant::now();
+                        // Only a count; the next one replaces a dropped one.
+                        let _ = updates.try_send(Update::Listing(index, generation, count));
+                    }
+                },
+            );
+            let tree = Tree::build(&inputs, &listing, &[], None);
+            // Fails only when the window is gone.
+            let _ = updates.send(Update::Listed(index, generation, tree)).await;
+        })
+        .detach();
+        cx.notify();
+    }
+
+    fn update(&mut self, update: Update, window: &mut Window, cx: &mut Context<Self>) {
+        match update {
+            Update::Started(i) => {
+                let page = &mut self.pages[i];
+                page.message = match page.applying {
+                    Some(_) => String::new(),
+                    None => "Listing files…".into(),
+                };
+            }
+            Update::Planned(i, tree) => {
+                let page = &mut self.pages[i];
+                page.message.clear();
+                page.meter = Meter::default();
+                page.replace_tree(tree);
+            }
+            Update::Progress(i, ticks) => {
+                let page = &mut self.pages[i];
+                let mut moved = 0;
+                for (row, tick) in ticks {
+                    moved += page.tree.tick(row, tick);
+                    if let Some((done, _)) = &mut page.applying {
+                        *done += usize::from(tick.status.is_some());
+                    }
+                }
+                page.meter.add(Instant::now(), moved);
+            }
+            Update::Finished(i, result) => self.finish(i, result, window, cx),
+            Update::Listing(i, generation, count) => {
+                let page = &mut self.pages[i];
+                if page.generation == generation
+                    && let Some(listing) = &mut page.listing
+                {
+                    listing.count = count;
+                }
+            }
+            Update::Listed(i, generation, tree) => {
+                let page = &mut self.pages[i];
+                if page.generation == generation {
+                    page.listing = None;
+                    if page.review.report().is_none() {
+                        page.replace_tree(tree);
+                    }
+                }
+            }
         }
     }
 
@@ -271,8 +459,12 @@ impl State {
             return;
         }
         page.reset_candidate(window, cx);
-        page.edit().inputs.extend(paths);
-        page.refresh();
+        let form = page.edit();
+        for path in paths {
+            if !form.inputs.contains(&path) {
+                form.inputs.push(path);
+            }
+        }
         self.focus.focus(window, cx);
         cx.notify();
     }
@@ -291,6 +483,32 @@ impl State {
         page.refresh();
         self.focus.focus(window, cx);
         cx.notify();
+    }
+
+    /// Take an added file or folder off the list. Rows inside a folder stay.
+    fn remove(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
+        let page = self.page_mut();
+        let gone = page.tree.inputs_at(index);
+        if page.cancel.is_some() || gone.is_empty() {
+            return;
+        }
+        page.reset_candidate(window, cx);
+        page.edit().inputs.retain(|input| !gone.contains(input));
+        page.selected = None;
+        page.tree.remove(index);
+        page.layout();
+        self.focus.focus(window, cx);
+        cx.notify();
+    }
+
+    fn toggle(&mut self, index: usize, cx: &mut Context<Self>) {
+        let page = self.page_mut();
+        // A filter opens every folder that has a match.
+        if !page.filtering() {
+            page.tree.toggle(index);
+            page.layout();
+            cx.notify();
+        }
     }
 
     fn picker(&mut self, folder: bool, window: &mut Window, cx: &mut Context<Self>) {
@@ -324,9 +542,9 @@ impl State {
 
     fn select(&mut self, index: usize, window: &mut Window, cx: &mut Context<Self>) {
         let page = self.page_mut();
-        if let Ok(pos) = page.shown.binary_search(&index) {
+        if page.shown.binary_search(&index).is_ok() {
             page.selected = Some(index);
-            page.scroll.scroll_to_item(pos, ScrollStrategy::Center);
+            page.reveal();
             self.focus.focus(window, cx);
             cx.notify();
         }
@@ -339,7 +557,8 @@ impl State {
         }
         let Some(row) = page
             .selected
-            .and_then(|i| page.review.report()?.results.get(i))
+            .and_then(|i| page.tree.nodes().get(i)?.row)
+            .and_then(|row| page.review.report()?.results.get(row))
         else {
             return;
         };
@@ -353,6 +572,7 @@ impl State {
         page.fields.candidate.update(cx, |field, cx| {
             field.set_value(index.to_string(), window, cx)
         });
+        page.replace_tree(Tree::default());
         page.refresh();
         page.message = format!("Using tag #{index} for this file only. Run again to review.");
         self.options_open = true;
@@ -370,13 +590,18 @@ impl State {
         if page.cancel.is_some() {
             return;
         }
+        page.drop_listing();
+        let planned = page.review.apply_count();
         let work = if apply {
             let Some(token) = page.review.take_preview() else {
                 return;
             };
+            page.applying = planned.map(|n| (0, n));
             Work::Apply(token)
         } else {
-            Work::Run(Box::new(page.edit().clone()))
+            let form = Box::new(page.edit().clone());
+            page.listed = Some((form.inputs.clone(), form.recursive, form.videos));
+            Work::Run(form)
         };
         let cancel = Arc::new(AtomicBool::new(false));
         page.cancel = Some(cancel.clone());
@@ -408,27 +633,22 @@ impl State {
             .cancel
             .take()
             .is_some_and(|flag| flag.load(Ordering::SeqCst));
+        page.applying = None;
         match result {
-            Err(reason) => page.message = reason.into(),
+            Err(reason) => {
+                page.message = reason.into();
+                page.listed = None;
+            }
             Ok(mut report) => {
                 if cancelled || report.exit_code == 130 {
                     report.preview = None;
                 }
                 let code = report.exit_code;
-                // A directory input can expand to many rows, and the engine sorts
-                // results. Keep the selected path, not its old screen position.
-                page.selected = page.selected.and_then(|i| {
-                    let path = match page.review.report() {
-                        Some(old) => &old.results.get(i)?.path,
-                        None => page.review.form().inputs.get(i)?,
-                    };
-                    report.results.iter().position(|r| r.path == *path)
-                });
                 page.review.finish(report);
                 page.refresh();
                 page.message = if cancelled || code == 130 {
                     "Cancelled · completed changes kept"
-                } else if page.search.is_empty() {
+                } else if page.review.report().is_some_and(|r| r.results.is_empty()) {
                     "No files selected"
                 } else if page.review.apply_count().is_some() {
                     "Preview · no changes yet"

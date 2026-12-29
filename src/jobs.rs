@@ -557,9 +557,18 @@ fn output_path(path: &Path) -> io::Result<PathBuf> {
 
 /// Discover, compare or plan. No mutation occurs here. Results follow input
 /// order, with native sorting within each directory and first occurrence winning.
-pub fn run(
+pub fn run(job: Job<'_>, cancel: &AtomicBool, emit: impl FnMut(Event<'_>) + Send) -> Report {
+    run_with_plan(job, cancel, |_, _| {}, emit)
+}
+
+/// Like [`run`], but hands `plan` everything discovered, with one row per
+/// result in event index order, before the first file is checked. Discovery
+/// errors are rows, not entries in the selection. A job rejected or cancelled
+/// before that point has no plan.
+pub fn run_with_plan(
     mut job: Job<'_>,
     cancel: &AtomicBool,
+    plan: impl FnOnce(&files::Selection, &[FileResult]),
     mut emit: impl FnMut(Event<'_>) + Send,
 ) -> Report {
     let _guard = QUEUE.lock().unwrap_or_else(|e| e.into_inner());
@@ -628,7 +637,7 @@ pub fn run(
         None
     };
     let mut ranks = HashMap::new();
-    let selection =
+    let mut selection =
         files::select_with_origin(&job.inputs, job.filters, cancelled, |path, index| {
             if job.inputs.len() > 1 {
                 ranks.entry(path.as_os_str().to_owned()).or_insert(index);
@@ -644,21 +653,32 @@ pub fn run(
             "expected exactly one file".into(),
         );
     }
-    let mut results: Vec<_> = selection.files.into_iter().map(FileResult::new).collect();
-    for (video, sub) in selection.companions {
+    let mut results: Vec<_> = selection
+        .files
+        .iter()
+        .cloned()
+        .map(FileResult::new)
+        .collect();
+    for (video, sub) in std::mem::take(&mut selection.companions) {
         if let Ok(i) = results.binary_search_by(|r| r.path.cmp(&video)) {
             results[i].warnings.push(sub);
         }
     }
-    results.extend(selection.errors.into_iter().map(|(path, e)| {
-        let mut row = FileResult::new(path);
-        row.fail(IoError, e);
-        row
-    }));
+    results.extend(
+        std::mem::take(&mut selection.errors)
+            .into_iter()
+            .map(|(path, e)| {
+                let mut row = FileResult::new(path);
+                row.fail(IoError, e);
+                row
+            }),
+    );
     if !ranks.is_empty() {
         results
             .sort_by_cached_key(|r| ranks.get(r.path.as_os_str()).copied().unwrap_or(usize::MAX));
     }
+    plan(&selection, &results);
+    drop(selection);
     let work = Work {
         job: &job,
         cancel,
