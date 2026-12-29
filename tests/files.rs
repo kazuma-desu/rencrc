@@ -1,4 +1,4 @@
-use rencrc::files::{Options, Snapshot, preview, select};
+use rencrc::files::{Excluded, Options, Snapshot, list, preview, select};
 use std::{fs, io, path::Path};
 
 mod temp;
@@ -214,6 +214,7 @@ fn selection_skips_links_special_files_and_preserves_native_names() -> io::Resul
     symlink(p, p.join("loop"))?;
     let link = select([p.join("link/")], Options::default());
     assert!(link.files.is_empty() && link.errors.is_empty());
+    assert_eq!(link.excluded, [(p.join("link"), Excluded::Link)]);
     let socket = UnixListener::bind(p.join("socket"))?;
     let through = [
         p.join("loop/link"),
@@ -240,6 +241,58 @@ fn selection_skips_links_special_files_and_preserves_native_names() -> io::Resul
             .collect::<Vec<_>>()
     );
     drop(socket);
+    dir.close()
+}
+
+#[test]
+fn listing_explains_what_it_leaves_out() -> io::Result<()> {
+    let dir = temp::tempdir()?;
+    let root = dir.path();
+    let extras = root.join("Extras");
+    fs::create_dir(&extras)?;
+    fs::write(extras.join("nested.mkv"), b"12345")?;
+    fs::write(root.join("Show.mkv"), b"123")?;
+    fs::write(root.join("cover.jpg"), b"1")?;
+    let videos = Options {
+        recursive: false,
+        videos_only: true,
+    };
+    let found = select([root], videos);
+    assert_eq!(found.files, [root.join("Show.mkv")]);
+    assert_eq!(found.sizes, [3]);
+    assert_eq!(found.folders, [root]);
+    assert_eq!(
+        found.excluded,
+        [
+            (extras.clone(), Excluded::NotRecursive),
+            (root.join("cover.jpg"), Excluded::NotVideo),
+        ]
+    );
+    // Adding an excluded path itself brings it back.
+    let found = select([root, &extras, &root.join("cover.jpg")], videos);
+    assert_eq!(found.files.len(), 3);
+    assert!(found.excluded.is_empty());
+    dir.close()
+}
+
+#[test]
+fn stopped_listing_keeps_what_it_found_and_names_the_rest() -> io::Result<()> {
+    let dir = temp::tempdir()?;
+    let folders = ["a", "b", "c"].map(|name| dir.path().join(name));
+    for folder in &folders {
+        fs::create_dir(folder)?;
+        fs::write(folder.join("1.mkv"), b"1")?;
+    }
+    let seen = std::cell::Cell::new(0);
+    // Folder a, its file, then folder b.
+    let found = list(
+        &folders,
+        Options::default(),
+        || seen.get() == 3,
+        |n| seen.set(n),
+    );
+    assert_eq!(found.files, [folders[0].join("1.mkv")]);
+    assert_eq!(found.unlisted, [1, 2]);
     dir.close()
 }
 

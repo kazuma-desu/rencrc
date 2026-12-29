@@ -53,6 +53,11 @@ impl Action {
         )
     }
 
+    /// Name-only jobs have no bytes to measure progress by.
+    pub fn reads(self) -> bool {
+        !matches!(self, Self::Extract | Self::Remove | Self::Reformat)
+    }
+
     pub fn writes(self) -> bool {
         matches!(
             self,
@@ -84,7 +89,7 @@ impl Default for Form {
         Self {
             inputs: vec![],
             action: Action::Calculate,
-            recursive: false,
+            recursive: true,
             videos: false,
             workers: 1,
             extended: false,

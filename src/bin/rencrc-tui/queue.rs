@@ -166,12 +166,11 @@ impl Queue {
             let handle = thread::spawn(move || {
                 let emit = |e: jobs::Event<'_>| {
                     let _ = tx.try_send(format!(
-                        "#{} {:?} {}  {}/{} B  {}",
+                        "#{} {:?} {}  {}  {}",
                         index + 1,
                         e.phase,
                         e.index + 1,
-                        e.bytes,
-                        e.total,
+                        rencrc::size_progress(e.bytes, e.total),
                         e.path.display()
                     ));
                 };

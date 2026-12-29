@@ -7,6 +7,33 @@ pub mod tags;
 
 use std::io::{self, Read};
 
+fn unit(bytes: u64) -> (f64, &'static str) {
+    match bytes {
+        0..1_000 => (1., "B"),
+        1_000..1_000_000 => (1e3, "KB"),
+        1_000_000..1_000_000_000 => (1e6, "MB"),
+        _ => (1e9, "GB"),
+    }
+}
+
+/// A size in decimal units: 1 GB is 1,000 MB.
+pub fn size(bytes: u64) -> String {
+    let (scale, unit) = unit(bytes);
+    let digits = usize::from(scale > 1.);
+    format!("{:.digits$} {unit}", bytes as f64 / scale)
+}
+
+/// Bytes done out of `total`, both in the unit that suits the total.
+pub fn size_progress(bytes: u64, total: u64) -> String {
+    let (scale, unit) = unit(total);
+    let digits = usize::from(scale > 1.);
+    format!(
+        "{:.digits$} / {:.digits$} {unit}",
+        bytes as f64 / scale,
+        total as f64 / scale
+    )
+}
+
 /// Calculates the IEEE CRC32 of all bytes from the current position to EOF.
 ///
 /// # Errors
@@ -44,6 +71,15 @@ mod common;
 mod tests {
     use super::common::{CountingReader, FailingReader, generated_data};
     use super::*;
+
+    #[test]
+    fn sizes_use_decimal_units() {
+        assert_eq!(size(999), "999 B");
+        assert_eq!(size(1_500), "1.5 KB");
+        assert_eq!(size(640_000_000), "640.0 MB");
+        assert_eq!(size_progress(9, 9), "9 / 9 B");
+        assert_eq!(size_progress(340_000_000, 12_000_000_000), "0.3 / 12.0 GB");
+    }
 
     #[test]
     fn stream_vectors() -> io::Result<()> {
