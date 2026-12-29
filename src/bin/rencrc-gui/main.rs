@@ -99,20 +99,30 @@ impl Page {
 
     /// Show the latest listing or report without a filter from the last one.
     fn refresh(&mut self) {
+        let selected = self.selected_path();
         if let Some(report) = self.review.report() {
             self.tree.sync(&self.review.form().inputs, report);
         }
+        self.reselect(selected);
         self.only = None;
         self.layout();
     }
 
     fn replace_tree(&mut self, mut tree: Tree) {
         tree.keep_open(&self.tree);
-        let selected = self.selected.and_then(|i| self.tree.nodes().get(i));
-        self.selected =
-            selected.and_then(|old| tree.nodes().iter().position(|n| n.path == old.path));
+        let selected = self.selected_path();
         self.tree = tree;
+        self.reselect(selected);
         self.layout();
+    }
+
+    fn selected_path(&self) -> Option<PathBuf> {
+        Some(self.tree.nodes().get(self.selected?)?.path.clone())
+    }
+
+    /// Rows move when the tree is rebuilt, so a selection follows its path.
+    fn reselect(&mut self, path: Option<PathBuf>) {
+        self.selected = path.and_then(|path| self.tree.nodes().iter().position(|n| n.path == path));
     }
 
     fn filtering(&self) -> bool {

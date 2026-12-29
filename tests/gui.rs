@@ -223,6 +223,35 @@ mod visual {
     }
 
     #[gpui::test]
+    fn rejected_job_replaces_the_tree_under_a_selected_file(cx: &mut TestAppContext) {
+        let dir = crate::temp::tempdir().unwrap();
+        let show = dir.path().join("Show");
+        crate::write(&show, &[("a.mkv", 1), ("b.mkv", 1)]);
+        let taken = dir.path().join("taken.sfv");
+        fs::write(&taken, "").unwrap();
+        cx.update(gpui_component::init);
+        let mut state = None;
+        let (_, cx) = cx.add_window_view(|window, cx| {
+            let view = cx.new(|cx| State::new(vec![show], window, cx));
+            state = Some(view.clone());
+            Root::new(view, window, cx)
+        });
+        let state = state.unwrap();
+        cx.run_until_parked();
+        state.update_in(cx, |state, window, cx| {
+            state.select(2, window, cx);
+            assert_eq!(state.page().selected, Some(2));
+            let form = state.page_mut().review.edit();
+            form.action = Action::Create;
+            form.manifest = taken.to_str().unwrap().into();
+            preview(state);
+            let page = state.page();
+            assert_eq!(crate::names(&page.tree, &page.shown), ["taken.sfv"]);
+            assert_eq!(page.selected, Some(0));
+        });
+    }
+
+    #[gpui::test]
     fn extended_recognition_resets_selection(cx: &mut TestAppContext) {
         let dir = crate::temp::tempdir().unwrap();
         let (state, cx) = selected_file(cx, &dir);
